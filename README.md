@@ -1,31 +1,30 @@
 ![Sublemma — verified mathematics in Lean 4](assets/banner.svg)
 
-## North Star
+## Math for the masses, one rung at a time
 
-Advance open mathematics by publishing verified Lean 4 theorems, reusable
-lemmas, and deterministic certificate tools that run without an LLM.
+Sublemma is an open-source mathematics project. We simplify hard theorems
+by breaking their proofs into a ladder of reusable lemmas. You can prove
+one rung and help someone else reach the next. Deterministic tools keep
+verification cheap and open to everyone, with no LLM required.
 
 ## Key areas
 
-- [proofs/](proofs/) contains standalone Lean projects. Each pairs a theorem
-  statement with a complete proof.
-- [lemmas/](lemmas/) is for results shared across formalizations.
-- [tools/](tools/) is for deterministic certificate generators and checkers.
+- [lemmas/](lemmas/) is the lemma ladder, a collection of reusable Lean results.
+- [tools/](tools/) is for deterministic certificate generators and checkers
+  that run without an LLM.
+- [proofs/](proofs/) is for standalone, Palomar-ready Lean 4 theorems and disproofs.
 
-## Catalog
+## How to contribute together
 
-| Project | Theorem | Source |
-| --- | --- | --- |
-| [proofs/arxiv-2303-05723](proofs/arxiv-2303-05723/) | [Connected split graphs are 3-admissible](proofs/arxiv-2303-05723/Solution.lean) | [arXiv:2303.05723](https://arxiv.org/abs/2303.05723) |
-
-The proof connects the clique as a star and attaches each remaining vertex
-to a neighbor in the clique. Every original edge has a clique endpoint,
-so its endpoints are at most three tree edges apart.
+- Prove a rung in `lemmas/`. Look for a step that other proofs could reuse.
+- Package a standalone proof or disproof in `proofs/` so anyone can build it.
+- Build or improve a deterministic tool in `tools/` to generate or check
+  certificates.
 
 ## Verify locally
 
-Install [elan](https://github.com/leanprover/elan) and run the following
-from the repository root. The project pins Lean and Mathlib to v4.33.1.
+Install [elan](https://github.com/leanprover/elan), then run this example
+from the repository root using the pinned Lean v4.35.0-rc2 toolchain.
 
 ```sh
 cd proofs/arxiv-2303-05723
@@ -34,23 +33,15 @@ lake build
 printf 'import Solution\n#print axioms Sublemma.Arxiv230305723.main\n' | lake env lean --stdin
 ```
 
-`Challenge` and `Solution` export the same theorem name for comparison.
-Import them separately. The build warns about the placeholder in
-`Challenge.lean`. The axiom check on `Solution` should list only
-`propext`, `Classical.choice`, and `Quot.sound`.
+Check the output of `#print axioms` against the standards below. For tools,
+run `go test ./...` from the Go module or `cargo test --workspace` from the
+Rust workspace.
 
-When a tool is added, run `go test ./...` from its Go module or
-`cargo test --workspace` from its Rust workspace.
-
-## Contributing
+## Standards
 
 - License contributions under [Apache-2.0](LICENSE).
-- Start every `.lean` file with `module` on its own line. Use regular files,
-  never symlinks.
-- Keep each Lean file at or below 10,000 physical lines. Each `Challenge.lean`
-  must also fit within 1,000 lines and 100 KiB (102,400 bytes).
-- Use only the three standard axioms above. No `sorry` in proofs or lemmas.
-  The sole exception is the statement stub in the cataloged challenge.
-- Run the build and check the solution’s axioms before submitting changes.
-  CI checks source formatting, sizes, symlinks, and placeholder tokens on
-  every push and pull request.
+- Start every `.lean` file with `module` alone on the first line.
+- Limit each `.lean` file to 10,000 physical lines. Each `Challenge.lean`
+  must fit within both 1,000 physical lines and 100 KiB.
+- Use only the standard axioms `propext`, `Classical.choice`, and `Quot.sound`.
+- No `sorry` in proofs or lemmas.

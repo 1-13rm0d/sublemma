@@ -8,6 +8,8 @@ project:
   authors: ["1-13rm0d"]
   license: Apache-2.0
   responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.CO"]
 sources:
   - title: New Results on Edge-coloring and Total-coloring of Split Graphs
     id: https://arxiv.org/abs/2303.05723
@@ -28,6 +30,6 @@ alignment:
 automation:
   methods:
     - method: other
-      tool_setup: Lean 4.33.1 and Mathlib v4.33.1 with simp and omega
+      tool_setup: Lean v4.35.0-rc2 and Mathlib v4.35.0-rc2 with simp and omega
 review:
   status: Checked by Lean

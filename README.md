@@ -1,4 +1,4 @@
-# Sublemma
+![Sublemma — verified mathematics in Lean 4](assets/banner.svg)
 
 ## North Star
 

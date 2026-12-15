@@ -1,0 +1,10 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["Sublemma.Arxiv230305723.main"],
+  "definition_names": [
+    "Sublemma.Arxiv230305723.IsSplit",
+    "Sublemma.Arxiv230305723.IsAdmissible"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

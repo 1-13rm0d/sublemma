@@ -1,0 +1,51 @@
+name: Palomar hygiene
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check tracked Lean sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          git ls-files -z -- '*.lean' | while IFS= read -r -d '' file; do
+            fail() { printf '%q: %s\n' "$file" "$1" >&2; exit 1; }
+            [[ ! -L "$file" && -f "$file" ]] || fail 'expected a regular file, no symlinks'
+
+            limit=10000
+            if [[ ${file##*/} == Challenge.lean ]]; then
+              limit=1000
+              bytes=$(wc -c < "$file")
+              (( bytes <= 102400 )) || fail 'exceeds 100 KiB'
+            fi
+
+            # Only the reference statement may have the exact placeholder below.
+            reference=0
+            if [[ $file == proofs/arxiv-2303-05723/Challenge.lean ]]; then
+              reference=1
+            fi
+            awk -v limit="$limit" -v reference="$reference" '
+              NR == 1 && $0 !~ /^module[[:space:]]*$/ { print "expected module on line 1"; exit 1 }
+              NR > limit { print "exceeds " limit " lines"; exit 1 }
+              /(^|[^[:alnum:]_])(sorry|admit|sorryAx)([^[:alnum:]_]|$)/ {
+                if (!reference || used ||
+                    prev != "theorem main : ∀ (V : Type) [Fintype V] (G : SimpleGraph V)," ||
+                    $0 != "    G.Connected → IsSplit G → IsAdmissible G 3 := by sorry") {
+                  print "proof placeholder on line " NR
+                  exit 1
+                }
+                used = 1
+              }
+              { prev = $0 }
+              END { if (!NR) { print "empty file"; exit 1 } }
+            ' < "$file" || fail 'Lean hygiene failed'
+          done

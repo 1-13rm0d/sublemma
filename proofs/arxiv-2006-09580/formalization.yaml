@@ -16,7 +16,13 @@ sources:
     type: paper
     relationship: adapts
 status:
-  scope: Negation of Conjecture 3.6 as formalized with all circuits in formula (14) and a fixed reference decomposition at each weight.
+  scope: >
+    Disproves the submitted reading of Conjecture 3.6 in arXiv:2006.09580v4
+    under which formula (14) sums circuit contributions over all circuits of the
+    matroid and fixes a reference decomposition at each weight. Whether
+    Conjecture 3.6 holds under a more restrictive reading of formula (14) (for
+    example, restricting to a smaller class of circuits or varying the reference
+    decomposition) is outside the scope of this formalization.
   sorry_count: 0
   sorry_in_definitions: 0
   axioms: [propext, Classical.choice, Quot.sound]
@@ -26,10 +32,22 @@ alignment:
     - source: https://arxiv.org/abs/2006.09580v4
       lean: Sublemma.Arxiv200609580.main
       module: Solution
-      status: disproved
+      status: adapted
+      notes: >
+        Formalizes the negation of Conjecture 3.6 under the literal reading of
+        formula (14) that sums over all circuits and fixes a reference
+        decomposition at each weight; does not rule out alternative readings of
+        formula (14).
 automation:
   methods:
     - method: other
-      tool_setup: Lean v4.35.0-rc2 and Mathlib v4.35.0-rc2 with omega, fin_cases and decide +kernel
+      tool_setup: >
+        Counterexample parameters (n = 9, d = 43, semigroup <14..20>) and the
+        175-circuit weight certificate were found via automated computational
+        search and AI-assisted Lean 4 formalization. Checked locally with Lean
+        v4.35.0-rc2, Mathlib v4.35.0-rc2, decide +kernel, and lake comparator.
 review:
-  status: Lean build pending
+  status: >
+    Checked mechanically via Lean v4.35.0-rc2 (zero sorry, standard axioms
+    only) and Palomar mechanical preflight; no separate human mathematical
+    peer review of alignment beyond automated checks.

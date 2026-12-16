@@ -1,0 +1,35 @@
+version: v0.4
+project:
+  name: The list chromatic number of the tetrahedral graph is four
+  description: >
+    For the complete graph on four vertices, any lists of at least four colours
+    admit a choice of distinct colours. Three colours cannot suffice even when
+    every vertex has the same list.
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.CO"]
+sources:
+  - title: "Circular choosability of planar graphs"
+    id: https://www.openproblemgarden.org/op/circular_choosability_of_planar_graphs
+    type: web post
+    relationship: adapts
+status:
+  scope: Only the ordinary list-colouring case q = 1 for K₄. General planar circular choosability remains outside the scope.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: Sublemma.OpgCircularChoosability
+  statements:
+    - source: https://www.openproblemgarden.org/op/circular_choosability_of_planar_graphs
+      lean: Sublemma.OpgCircularChoosability.main
+      module: Solution
+      status: adapted
+automation:
+  methods:
+    - method: other
+      tool_setup: Lean v4.35.0-rc2 and Mathlib v4.35.0-rc2 with omega, fin_cases and grind
+review:
+  status: Lean build pending

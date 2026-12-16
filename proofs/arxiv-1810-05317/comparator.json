@@ -1,0 +1,9 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["Sublemma.Arxiv181005317.main"],
+  "definition_names": [
+    "Sublemma.Arxiv181005317.indepPoly"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

@@ -1,0 +1,35 @@
+version: v0.4
+project:
+  name: Independence equivalence classes of even paths have unbounded size
+  description: >
+    For every natural number m, there is a path on an even number of vertices
+    whose independence polynomial is shared by at least m pairwise
+    non-isomorphic graphs.
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.CO"]
+sources:
+  - title: "Independence Equivalence Classes of Paths and Cycles"
+    id: https://arxiv.org/abs/1810.05317
+    type: paper
+    relationship: formalizes
+status:
+  scope: Unbounded class size for even paths. The odd path and cycle results are outside the scope.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: Sublemma.Arxiv181005317
+  statements:
+    - source: https://arxiv.org/abs/1810.05317
+      lean: Sublemma.Arxiv181005317.main
+      module: Solution
+      status: proved
+automation:
+  methods:
+    - method: other
+      tool_setup: Lean v4.35.0-rc2 and Mathlib v4.35.0-rc2 with simp, omega and ring
+review:
+  status: Lean build pending

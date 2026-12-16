@@ -1,0 +1,31 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["Sublemma.Arxiv200609580.main"],
+  "definition_names": [
+    "Sublemma.Arxiv200609580.Frame",
+    "Sublemma.Arxiv200609580.localPoly",
+    "Sublemma.Arxiv200609580.pointValue",
+    "Sublemma.Arxiv200609580.ValidFrame",
+    "Sublemma.Arxiv200609580.Separates",
+    "Sublemma.Arxiv200609580.Immersed",
+    "Sublemma.Arxiv200609580.ValueSet",
+    "Sublemma.Arxiv200609580.VanishingSet",
+    "Sublemma.Arxiv200609580.Stratum",
+    "Sublemma.Arxiv200609580.codimension",
+    "Sublemma.Arxiv200609580.partitions",
+    "Sublemma.Arxiv200609580.weight",
+    "Sublemma.Arxiv200609580.subvectors",
+    "Sublemma.Arxiv200609580.irreducibleParts",
+    "Sublemma.Arxiv200609580.gapsBelow",
+    "Sublemma.Arxiv200609580.rho",
+    "Sublemma.Arxiv200609580.columns",
+    "Sublemma.Arxiv200609580.gramDet",
+    "Sublemma.Arxiv200609580.circuit",
+    "Sublemma.Arxiv200609580.circuitWeight",
+    "Sublemma.Arxiv200609580.defect",
+    "Sublemma.Arxiv200609580.missingGenerators",
+    "Sublemma.Arxiv200609580.predicted"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

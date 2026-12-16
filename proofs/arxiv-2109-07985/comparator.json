@@ -1,0 +1,14 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["Sublemma.Arxiv210907985.main"],
+  "definition_names": [
+    "Sublemma.Arxiv210907985.K",
+    "Sublemma.Arxiv210907985.q",
+    "Sublemma.Arxiv210907985.t",
+    "Sublemma.Arxiv210907985.qInt",
+    "Sublemma.Arxiv210907985.deformedCartan",
+    "Sublemma.Arxiv210907985.cartanC2"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

@@ -5,6 +5,18 @@ Reusable Lean 4 lemmas built on Mathlib. From this directory, run
 
 Import the whole library with `import Sublemma`, or choose one module.
 
+- `import Sublemma.Algebra.FlatBaseChange` provides `flat_baseChange_tor_iso`,
+  `flat_baseChange_isFiniteLength_tensor_iff`, `annihilator_baseChange` and
+  `supportDim_le_of_flat_local` in `Sublemma.Algebra`. The finite-length result
+  assumes a flat local map whose extended maximal ideal is the maximal ideal.
+- `import Sublemma.Analysis.LinearProjection` provides `proj` and `lift` in
+  `Sublemma.Analysis.LinearProjection` for dropping or appending a final coordinate
+  in real or complex Euclidean space. The projection is additive and 1-Lipschitz,
+  and appending zero gives a norm-preserving right inverse.
+- `import Sublemma.Combinatorics.GraphDecomposition` provides `saturate` and
+  `restrictDecomposition` in `Sublemma.Combinatorics`. Extend a finite graph
+  until vertices below a degree bound form a clique, or restrict an edge
+  partition into bounded-degree forests along an injective graph map.
 - `import Sublemma.Combinatorics.Peeling` provides `colourByPeeling` and
   `simpleGraph_colourByPeeling` in `Sublemma.Combinatorics`. To colour a finite
   set with `k > 0` colours, it suffices to colour its nonempty subsets of

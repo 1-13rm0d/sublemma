@@ -1,0 +1,281 @@
+namespace @NAMESPACE@
+open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity
+
+def dualGate (n : Nat) (g : Gate) : Gate :=
+  match g.op with
+  | .and => if g.inputs.all (· < n) then ⟨.or, g.inputs⟩ else ⟨.and, []⟩
+  | .or => ⟨.and, g.inputs.filter (· < n)⟩
+  | .not => match g.inputs with
+    | i :: _ => if i < n then ⟨.not, [i]⟩ else ⟨.or, []⟩
+    | [] => ⟨.or, []⟩
+  | _ => ⟨.or, []⟩
+
+def legal (g : Gate) : Prop :=
+  (g.op = .and ∨ g.op = .or ∨ g.op = .not) ∧ g.inputs.length ≤ 2
+
+def legalMono (g : Gate) : Prop :=
+  (g.op = .and ∨ g.op = .or) ∧ g.inputs.length ≤ 2
+
+theorem dualGate_legal {n : Nat} {g : Gate} (h : legal g) :
+    legal (dualGate n g) := by
+  rcases g with ⟨op, is⟩
+  rcases h with ⟨h | h | h, hn⟩ <;> simp only at h <;> subst op
+  · simp only [dualGate]
+    split <;> simp [legal, hn]
+  · simpa [dualGate, legal] using (List.length_filter_le (fun i => decide (i < n)) is).trans hn
+  · cases is with
+    | nil => simp [dualGate, legal]
+    | cons i is =>
+      simp only [dualGate]
+      split <;> simp [legal]
+
+theorem dualGate_mono {n : Nat} {g : Gate} (h : legalMono g) :
+    legalMono (dualGate n g) := by
+  rcases g with ⟨op, is⟩
+  rcases h with ⟨h | h, hn⟩ <;> simp only at h <;> subst op
+  · simp only [dualGate]
+    split <;> simp [legalMono, hn]
+  · simpa [dualGate, legalMono] using (List.length_filter_le (fun i => decide (i < n)) is).trans hn
+
+def gateValue (w : List Bool) (g : Gate) : Bool :=
+  g.op.eval (g.inputs.map fun i => w.getD i false)
+
+theorem read_out (w : List Bool) (i : Nat) (h : ¬ i < w.length) :
+    w.getD i false = false := by
+  simp [List.getD, List.getElem?_eq_none (Nat.le_of_not_gt h)]
+
+theorem read_in (w : List Bool) (i : Nat) (h : i < w.length) :
+    (w.map Bool.not).getD i false = !(w.getD i false) := by
+  simp [List.getD, List.getElem?_eq_getElem h]
+
+theorem gateValue_dual (w : List Bool) (g : Gate) (h : legal g) :
+    gateValue (w.map Bool.not) (dualGate w.length g) = !(gateValue w g) := by
+  rcases g with ⟨op, is⟩
+  rcases h with ⟨h | h | h, hn⟩ <;> simp only at h <;> subst op
+  all_goals
+    rcases is with _ | ⟨a, _ | ⟨b, _ | ⟨c, cs⟩⟩⟩
+    · rfl
+    · by_cases ha : a < w.length
+      · simp [gateValue, dualGate, GateOp.eval, ha, read_in]
+      · simp [gateValue, dualGate, GateOp.eval, ha, read_out]
+    · by_cases ha : a < w.length <;> by_cases hb : b < w.length <;>
+        simp [gateValue, dualGate, GateOp.eval, ha, hb, read_in, read_out, Bool.not_and, Bool.not_or]
+    · simp at hn
+
+def step (w : List Bool) (g : Gate) : List Bool := w ++ [gateValue w g]
+
+def dualGates (n : Nat) : List Gate → List Gate
+  | [] => []
+  | g :: gs => dualGate n g :: dualGates (n + 1) gs
+
+theorem dualGates_length (n : Nat) (gs : List Gate) :
+    (dualGates n gs).length = gs.length := by
+  induction gs generalizing n with
+  | nil => rfl
+  | cons g gs ih => simp [dualGates, ih]
+
+theorem dualGates_all (P : Gate → Prop)
+    (preserve : ∀ n g, P g → P (dualGate n g)) (n : Nat) (gs : List Gate)
+    (h : ∀ g ∈ gs, P g) : ∀ g ∈ dualGates n gs, P g := by
+  induction gs generalizing n with
+  | nil => simp [dualGates]
+  | cons g gs ih =>
+    intro a ha
+    simp only [dualGates, List.mem_cons] at ha
+    rcases ha with rfl | ha
+    · exact preserve _ _ (h _ (by simp))
+    · exact ih _ (fun b hb => h b (List.mem_cons_of_mem _ hb)) _ ha
+
+theorem fold_length (gs : List Gate) (w : List Bool) :
+    (gs.foldl step w).length = w.length + gs.length := by
+  induction gs generalizing w with
+  | nil => simp
+  | cons g gs ih => simp [ih, step, Nat.add_right_comm, Nat.add_assoc]
+
+theorem fold_dual (gs : List Gate) (w : List Bool) (h : ∀ g ∈ gs, legal g) :
+    (dualGates w.length gs).foldl step (w.map Bool.not) = (gs.foldl step w).map Bool.not := by
+  induction gs generalizing w with
+  | nil => rfl
+  | cons g gs ih =>
+    have he : step (w.map Bool.not) (dualGate w.length g) = (step w g).map Bool.not := by
+      simp [step, gateValue_dual w g (h g (by simp))]
+    simp only [dualGates, List.foldl_cons, he]
+    simpa only [step, List.length_append, List.length_cons, List.length_nil, Nat.zero_add] using
+      ih (step w g) (fun a ha => h a (List.mem_cons_of_mem _ ha))
+
+def swapIndex (p : Fin @INPUTS@ → Fin @INPUTS@) (i : Nat) : Nat :=
+  if h : i < @INPUTS@ then (p ⟨i, h⟩).val else i
+
+def swapBit (p : Fin @INPUTS@ → Fin @INPUTS@) (x : Fin @INPUTS@ → Bool) (i : Fin @INPUTS@) : Bool :=
+  x (p i)
+
+theorem swap_read (p : Fin @INPUTS@ → Fin @INPUTS@) (x : Fin @INPUTS@ → Bool) (w : List Bool) (i : Nat) :
+    (List.ofFn x ++ w).getD (swapIndex p i) false =
+      (List.ofFn (swapBit p x) ++ w).getD i false := by
+  by_cases hi : i < @INPUTS@
+  · simp only [swapIndex, dif_pos hi, List.getD]
+    rw [List.getElem?_append_left (by simpa only [List.length_ofFn] using (p ⟨i, hi⟩).isLt)]
+    rw [List.getElem?_append_left (by simpa only [List.length_ofFn] using hi)]
+    simp only [List.getElem?_ofFn, dif_pos hi, dif_pos (p ⟨i, hi⟩).isLt, swapBit, Option.getD_some]
+  · have hi' := Nat.le_of_not_gt hi
+    simp only [swapIndex, dif_neg hi, List.getD]
+    rw [List.getElem?_append_right (by simpa only [List.length_ofFn] using hi')]
+    rw [List.getElem?_append_right (by simpa only [List.length_ofFn] using hi')]
+    simp only [List.length_ofFn]
+
+def swapGate (p : Fin @INPUTS@ → Fin @INPUTS@) (g : Gate) : Gate := ⟨g.op, g.inputs.map (swapIndex p)⟩
+
+theorem swapGate_legal (p : Fin @INPUTS@ → Fin @INPUTS@) (g : Gate) : legal (swapGate p g) ↔ legal g := by
+  simp [legal, swapGate]
+
+theorem swapGate_mono (p : Fin @INPUTS@ → Fin @INPUTS@) (g : Gate) : legalMono (swapGate p g) ↔ legalMono g := by
+  simp [legalMono, swapGate]
+
+theorem step_swap (p : Fin @INPUTS@ → Fin @INPUTS@) (x : Fin @INPUTS@ → Bool) (w : List Bool) (g : Gate) :
+    gateValue (List.ofFn x ++ w) (swapGate p g) = gateValue (List.ofFn (swapBit p x) ++ w) g := by
+  simp only [gateValue, swapGate, List.map_map, Function.comp_def, swap_read]
+
+theorem fold_swap (p : Fin @INPUTS@ → Fin @INPUTS@) (gs : List Gate) (x : Fin @INPUTS@ → Bool) (w : List Bool) :
+    ∃ t : List Bool, (gs.map (swapGate p)).foldl step (List.ofFn x ++ w) = List.ofFn x ++ t ∧
+      gs.foldl step (List.ofFn (swapBit p x) ++ w) = List.ofFn (swapBit p x) ++ t := by
+  induction gs generalizing w with
+  | nil => exact ⟨w, rfl, rfl⟩
+  | cons g gs ih =>
+    simpa only [List.map_cons, List.foldl_cons, step, List.append_assoc, step_swap] using
+      ih (w ++ [gateValue (List.ofFn (swapBit p x) ++ w) g])
+
+def swapCircuit (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) :=
+  (⟨C.gates.map (swapGate p), swapIndex p C.output⟩ : Circuit)
+
+theorem swapCircuit_eval (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) (x : Fin @INPUTS@ → Bool) :
+    (swapCircuit p C).eval (List.ofFn x) = C.eval (List.ofFn (swapBit p x)) := by
+  obtain ⟨t, h₁, h₂⟩ := fold_swap p C.gates x []
+  simp only [List.append_nil] at h₁ h₂
+  change ((C.gates.map (swapGate p)).foldl step (List.ofFn x)).getD (swapIndex p C.output) false =
+    (C.gates.foldl step (List.ofFn (swapBit p x))).getD C.output false
+  rw [h₁, h₂, swap_read]
+
+def dualCircuit (C : Circuit) : Circuit := ⟨dualGates @INPUTS@ C.gates, C.output⟩
+
+theorem dualCircuit_eval (C : Circuit) (legalC : ∀ g ∈ C.gates, legal g)
+    (out : C.output < @INPUTS@ + C.gates.length) (x : Fin @INPUTS@ → Bool) :
+    (dualCircuit C).eval (List.ofFn x) = !(C.eval (List.ofFn fun i => !(x i))) := by
+  let w := List.ofFn fun i => !(x i)
+  have hn : w.length = @INPUTS@ := List.length_ofFn
+  have hmap : w.map Bool.not = List.ofFn x := by simp [w, List.map_ofFn, Function.comp_def]
+  have he := fold_dual C.gates w legalC
+  rw [hn, hmap] at he
+  change ((dualGates @INPUTS@ C.gates).foldl step (List.ofFn x)).getD C.output false =
+    !((C.gates.foldl step w).getD C.output false)
+  rw [he, read_in]
+  rw [fold_length, hn]
+  exact out
+
+def transform (dual : Bool) (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) : Circuit :=
+  swapCircuit p (if dual then dualCircuit C else C)
+
+theorem transform_size (dual : Bool) (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) :
+    (transform dual p C).size = C.size := by
+  cases dual <;> simp [transform, swapCircuit, dualCircuit, Circuit.size, dualGates_length]
+
+theorem swap_legal (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) (h : FanInTwo C) :
+    FanInTwo (swapCircuit p C) := by
+  intro g hg
+  change g ∈ C.gates.map (swapGate p) at hg
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hg
+  exact (swapGate_legal p a).2 (h a ha)
+
+theorem swap_mono (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) (h : Monotone2 C) :
+    Monotone2 (swapCircuit p C) := by
+  intro g hg
+  change g ∈ C.gates.map (swapGate p) at hg
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hg
+  exact (swapGate_mono p a).2 (h a ha)
+
+theorem transform_legal (dual : Bool) (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) (h : FanInTwo C) :
+    FanInTwo (transform dual p C) := by
+  cases dual with
+  | false => exact swap_legal p C h
+  | true =>
+    apply swap_legal p (dualCircuit C)
+    exact dualGates_all legal (fun _ _ => dualGate_legal) _ _ h
+
+theorem transform_mono (dual : Bool) (p : Fin @INPUTS@ → Fin @INPUTS@) (C : Circuit) (h : Monotone2 C) :
+    Monotone2 (transform dual p C) := by
+  cases dual with
+  | false => exact swap_mono p C h
+  | true =>
+    apply swap_mono p (dualCircuit C)
+    exact dualGates_all legalMono (fun _ _ => dualGate_mono) _ _ h
+
+theorem mono_legal (C : Circuit) (h : Monotone2 C) : FanInTwo C := by
+  intro g hg
+  obtain ⟨hop, hs⟩ := h g hg
+  have hm : g.op = .and ∨ g.op = .or := hop
+  exact ⟨hm.elim Or.inl (fun ho => Or.inr (Or.inl ho)), hs⟩
+
+theorem output_valid (C : Circuit) (x : Fin @INPUTS@ → Bool)
+    (h : C.eval (List.ofFn x) = true) : C.output < @INPUTS@ + C.gates.length := by
+  by_contra ho
+  change ((C.gates.foldl step (List.ofFn x)).getD C.output false) = true at h
+  have hw : ¬ C.output < (C.gates.foldl step (List.ofFn x)).length := by
+    simpa [fold_length] using ho
+  rw [read_out _ _ hw] at h
+  contradiction
+
+def thisTable (x : Fin @INPUTS@ → Bool) : Bool :=
+  Nat.testBit (@TARGET_HIGH@ * 2 ^ @LIMB_BITS@ + @TARGET_LOW@)
+    (∑ i : Fin @INPUTS@, if x i then 2 ^ (i : ℕ) else 0)
+
+def knownTable (x : Fin @INPUTS@ → Bool) : Bool :=
+  Nat.testBit (@SOURCE_HIGH@ * 2 ^ @LIMB_BITS@ + @SOURCE_LOW@)
+    (∑ i : Fin @INPUTS@, if x i then 2 ^ (i : ℕ) else 0)
+
+def toKnownPerm : Fin @INPUTS@ → Fin @INPUTS@ := ![@TO_KNOWN@]
+def toThisPerm : Fin @INPUTS@ → Fin @INPUTS@ := ![@TO_THIS@]
+
+def useDual : Bool := @DUAL@
+
+def permutedValue (dual : Bool) (f : (Fin @INPUTS@ → Bool) → Bool) (p : Fin @INPUTS@ → Fin @INPUTS@)
+    (x : Fin @INPUTS@ → Bool) : Bool :=
+  if dual then !(f (fun i => !(swapBit p x i))) else f (swapBit p x)
+
+set_option maxHeartbeats 800000 in
+theorem toKnown : ∀ x, permutedValue useDual thisTable toKnownPerm x = knownTable x := by
+  decide +kernel
+
+set_option maxHeartbeats 800000 in
+theorem toThis : ∀ x, permutedValue useDual knownTable toThisPerm x = thisTable x := by
+  decide +kernel
+
+theorem transform_computes (dual : Bool) (p : Fin @INPUTS@ → Fin @INPUTS@) {C : Circuit}
+    {f g : (Fin @INPUTS@ → Bool) → Bool} (legalC : FanInTwo C)
+    (correct : ∀ x, C.eval (List.ofFn x) = f x)
+    (onOnes : f (fun _ => true) = true)
+    (tables : ∀ x, permutedValue dual f p x = g x) :
+    ∀ x, (transform dual p C).eval (List.ofFn x) = g x := by
+  intro x
+  cases dual with
+  | false =>
+    change (swapCircuit p C).eval (List.ofFn x) = g x
+    rw [swapCircuit_eval, correct]
+    exact tables x
+  | true =>
+    have valid := output_valid C (fun _ => true) ((correct _).trans onOnes)
+    change (swapCircuit p (dualCircuit C)).eval (List.ofFn x) = g x
+    rw [swapCircuit_eval, dualCircuit_eval C (fun b hb => legalC b hb) valid, correct]
+    exact tables x
+
+theorem transport
+    (known : ∀ s, HasCircuitSize @INPUTS@ knownTable s →
+      ∃ D : Circuit, Monotone2 D ∧ D.size ≤ s ∧ ∀ x, D.eval (List.ofFn x) = knownTable x)
+    (s : Nat) (h : HasCircuitSize @INPUTS@ thisTable s) :
+    ∃ D : Circuit, Monotone2 D ∧ D.size ≤ s ∧ ∀ x, D.eval (List.ofFn x) = thisTable x := by
+  obtain ⟨C, legalC, sizeC, computesC⟩ := h
+  have computesKnown := transform_computes useDual toKnownPerm legalC computesC (by decide +kernel) toKnown
+  obtain ⟨D, monoD, sizeD, computesD⟩ :=
+    known s ⟨transform useDual toKnownPerm C, transform_legal useDual toKnownPerm C legalC, transform_size useDual toKnownPerm C ▸ sizeC, computesKnown⟩
+  exact ⟨transform useDual toThisPerm D, transform_mono useDual toThisPerm D monoD, transform_size useDual toThisPerm D ▸ sizeD,
+    transform_computes useDual toThisPerm (mono_legal D monoD) computesD (by decide +kernel) toThis⟩
+
+end @NAMESPACE@

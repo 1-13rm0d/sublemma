@@ -1,0 +1,3 @@
+import PEqualNP.Defs
+def s := "unclosed
+theorem PEqualNP.Outside.L_meta_1 : True := trivial

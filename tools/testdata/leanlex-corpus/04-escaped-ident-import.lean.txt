@@ -1,0 +1,2 @@
+import Foo.«bar baz»
+theorem _root_.Foo.«bar baz» : True := trivial

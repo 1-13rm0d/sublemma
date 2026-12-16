@@ -1,0 +1,3 @@
+import PEqualNP.Defs
+def chars := ['"', '\'', '\n', '\x41', '\u0041']
+theorem PEqualNP.Outside.L_meta_1 : True := trivial

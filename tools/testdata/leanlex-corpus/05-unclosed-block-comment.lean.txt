@@ -1,0 +1,2 @@
+/- outer /- inner -/ missing close
+import PEqualNP.Defs

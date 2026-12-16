@@ -1,0 +1,58 @@
+[
+  {
+    "file": "01-nested-comments.lean.txt",
+    "unclosed_count": 0,
+    "must_contain": [
+      {"kind": "block_comment", "text": "/- outer /- inner -/ outer -/"},
+      {"kind": "line_comment", "text": "-- line comment"},
+      {"kind": "ident", "text": "Mathlib.Data.Nat.Basic"},
+      {"kind": "ident", "text": "_root_.Foo.bar"}
+    ]
+  },
+  {
+    "file": "02-char-literals.lean.txt",
+    "unclosed_count": 0,
+    "must_contain": [
+      {"kind": "ident", "text": "PEqualNP.Defs"},
+      {"kind": "char", "text": "'\"'"},
+      {"kind": "char", "text": "'\\''"},
+      {"kind": "char", "text": "'\\n'"},
+      {"kind": "char", "text": "'\\x41'"},
+      {"kind": "char", "text": "'\\u0041'"},
+      {"kind": "ident", "text": "PEqualNP.Outside.L_meta_1"}
+    ]
+  },
+  {
+    "file": "03-raw-and-interp-strings.lean.txt",
+    "unclosed_count": 0,
+    "must_contain": [
+      {"kind": "raw_string", "text": "r##\"fake\ntheorem PEqualNP.Outside.L_meta_1 : True := trivial\n\"##"},
+      {"kind": "interp_string", "text": "s!\"hello {raw}\""},
+      {"kind": "interp_string", "text": "m!\"-- not comment\""},
+      {"kind": "ident", "text": "PEqualNP.Outside.L_meta_1"}
+    ]
+  },
+  {
+    "file": "04-escaped-ident-import.lean.txt",
+    "unclosed_count": 0,
+    "must_contain": [
+      {"kind": "ident", "text": "Foo.«bar baz»"},
+      {"kind": "ident", "text": "_root_.Foo.«bar baz»"}
+    ]
+  },
+  {
+    "file": "05-unclosed-block-comment.lean.txt",
+    "unclosed_count": 1,
+    "must_contain": [
+      {"kind": "block_comment", "text": "/- outer /- inner -/ missing close\nimport PEqualNP.Defs\n", "unclosed": true}
+    ]
+  },
+  {
+    "file": "06-unclosed-string.lean.txt",
+    "unclosed_count": 1,
+    "must_contain": [
+      {"kind": "ident", "text": "PEqualNP.Defs"},
+      {"kind": "string", "text": "\"unclosed\ntheorem PEqualNP.Outside.L_meta_1 : True := trivial\n", "unclosed": true}
+    ]
+  }
+]

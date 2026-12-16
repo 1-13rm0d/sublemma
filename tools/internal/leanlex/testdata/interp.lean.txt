@@ -1,0 +1,1 @@
+def x : String := s!"{'"'} t" ++ (sorry : String) ++ toString '"'

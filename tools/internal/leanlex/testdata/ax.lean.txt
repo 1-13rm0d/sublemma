@@ -1,0 +1,5 @@
+def x : String := s!"{'"'} t"
+axiom cheat : False
+def y : Char := '"'
+theorem foo : False := cheat
+#print axioms foo

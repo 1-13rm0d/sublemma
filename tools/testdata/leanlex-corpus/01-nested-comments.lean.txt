@@ -1,0 +1,4 @@
+/- outer /- inner -/ outer -/
+-- line comment
+import Mathlib.Data.Nat.Basic
+theorem _root_.Foo.bar : True := trivial

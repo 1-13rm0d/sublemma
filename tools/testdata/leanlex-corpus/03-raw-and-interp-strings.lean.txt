@@ -1,0 +1,7 @@
+import PEqualNP.Defs
+def raw := r##"fake
+theorem PEqualNP.Outside.L_meta_1 : True := trivial
+"##
+def interp := s!"hello {raw}"
+def msg := m!"-- not comment"
+theorem PEqualNP.Outside.L_meta_1 : True := trivial

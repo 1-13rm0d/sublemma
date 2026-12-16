@@ -15,6 +15,18 @@ Import the whole library with `import Sublemma`, or choose one module.
   `pOK_cons`, `pOK_rev`, `ok_path` and `ok_cyc` for consecutive constraints
   on Mathlib paths and cycles.
 
+The following modules export their names in `Sublemma.NumberTheory`.
+
+- `import Sublemma.NumberTheory.SmoothNumbers` provides `IsSmooth` (prime factors
+  at most a real cutoff), `isSmooth_mono`, `exists_bigPrime_dvd` and `card_bad_le`,
+  a union bound for non-smooth values in a bounded finite family.
+- `import Sublemma.NumberTheory.CoveringSystems` provides `divisor_of_mem`,
+  `representative` and `lift_cover` for passing from representatives modulo
+  a positive integer to residue classes modulo its divisors.
+- `import Sublemma.NumberTheory.Arithmetic` provides `pow_dvd_split` for prime
+  powers dividing consecutive factors and `ereal_lt_of_le_nat` for bounding
+  an extended natural in `EReal`.
+
 For example, count proper three-colourings of a finite graph with unit weights.
 
 ```lean

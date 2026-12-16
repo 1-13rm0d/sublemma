@@ -45,3 +45,18 @@ Rust workspace.
   must fit within both 1,000 physical lines and 100 KiB.
 - Use only the standard axioms `propext`, `Classical.choice`, and `Quot.sound`.
 - No `sorry` in proofs or lemmas.
+
+## Field guide to proof terms
+
+| Term | What it means | Famous example |
+| --- | --- | --- |
+| **Axiom** | A foundational rule accepted without proof as a starting point. | Euclid's parallel postulate (or the Axiom of Choice). |
+| **Proposition** | A mathematical statement that is either true or false (in papers, also used for a proved result smaller in scope than a theorem). | "There are infinitely many primes" (true) or "All primes are odd" (false). |
+| **Lemma** | A proved stepping-stone result used to build larger proofs — a rung on the ladder. | Euclid's lemma: if a prime divides `a × b`, it divides `a` or `b`. |
+| **Theorem** | A major mathematical statement that has been rigorously proved. | The Pythagorean theorem (`a² + b² = c²`). |
+| **Corollary** | A result that follows quickly and directly from a theorem just proved. | `√2` is irrational (from unique prime factorization). |
+| **Conjecture** | A statement believed to be true, but not yet proved or disproved. | Goldbach's conjecture: every even integer > 2 is the sum of two primes. |
+
+---
+
+Sublemma is supported by [abliminal.com](https://abliminal.com).

@@ -1,0 +1,53 @@
+version: v0.4
+project:
+  name: A Frattini-resistant pro-p group with an essential triple Massey product
+  description: >
+    For every odd prime p, the pro-p group with generators a, b, t and
+    relation [[a, b], t] = 1 is Frattini-resistant. It has three continuous
+    characters whose adjacent pairs lift to upper-unitriangular 3 by 3
+    matrices over Z/p, but the triple has no corresponding 4 by 4 lift.
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.GR", "math.NT"]
+sources:
+  - title: "Directed graphs, Frattini-resistance, and maximal pro-p Galois groups"
+    authors: ["Claudio Quadrelli"]
+    id: https://arxiv.org/abs/2404.00745
+    type: paper
+    relationship: adapts
+status:
+  scope: >
+    Disproves Conjecture 7.3 of arXiv:2404.00745 by taking p = 3 in the
+    odd-prime construction. The paper identifies this lifting conjecture
+    with Conjecture 1.4 on triple Massey products. The formalization proves
+    the group-theoretic counterexample and does not formalize the
+    equivalence with the cohomological formulation.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: Sublemma.Arxiv240400745
+  statements:
+    - source: https://arxiv.org/abs/2404.00745
+      lean: Sublemma.Arxiv240400745.main
+      module: Solution
+      status: adapted
+      notes: >
+        Negates the universal implication in Conjecture 7.3. The statement
+        uses the root criterion for Frattini-resistance and writes the
+        homomorphism conditions as equations on continuous matrix entries.
+        The final lift may use any compatible second-superdiagonal entries.
+automation:
+  methods:
+    - method: other
+      tool_setup: >
+        The supplied Lean proof was adapted with AI assistance for standalone
+        compilation with Lean and Mathlib v4.35.0-rc2. The proof uses tactics
+        including simp, ring, and omega.
+review:
+  status: >
+    Local mechanical checks with Lean v4.35.0-rc2 include the build and
+    axiom inspection of the solution. No independent human mathematical
+    review of the alignment is documented.

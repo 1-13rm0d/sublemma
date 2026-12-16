@@ -1,0 +1,12 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["Sublemma.Arxiv240400745.main"],
+  "definition_names": [
+    "Sublemma.Arxiv240400745.IsProP",
+    "Sublemma.Arxiv240400745.frattiniIn",
+    "Sublemma.Arxiv240400745.FrattiniResistant",
+    "Sublemma.Arxiv240400745.IsSecondEntry"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

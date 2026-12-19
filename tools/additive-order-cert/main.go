@@ -93,14 +93,40 @@ func parseStrict(fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected positional argument(s): %v", fs.Args())
+		err := fmt.Errorf("unexpected positional argument(s): %v", fs.Args())
+		fmt.Fprintf(fs.Output(), "error: %v\n", err)
+		return err
 	}
+	return nil
+}
+
+// strictInt64Flag enforces canonical base-10 int64 parsing and rejects duplicates.
+type strictInt64Flag struct {
+	name string
+	set  bool
+	val  int64
+}
+
+func (f *strictInt64Flag) String() string {
+	return strconv.FormatInt(f.val, 10)
+}
+
+func (f *strictInt64Flag) Set(s string) error {
+	if f.set {
+		return fmt.Errorf("duplicate flag -%s", f.name)
+	}
+	v, err := parseStrictInt64(s)
+	if err != nil {
+		return err
+	}
+	f.val = v
+	f.set = true
 	return nil
 }
 
 func runCLI(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintf(stderr, "usage: additive-order-cert <weights|amp|binary|enum> [flags]\n")
+		fmt.Fprintf(stderr, "usage: additive-order-cert <weights|amp|md|binary|enum> [flags]\n")
 		return 2
 	}
 	cmd := args[0]
@@ -152,6 +178,43 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		res, err := EvalAmplification(a, eps)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := writeJSON(stdout, res); err != nil {
+			fmt.Fprintf(stderr, "error encoding json: %v\n", err)
+			return 1
+		}
+		return 0
+
+	case "md":
+		fs := flag.NewFlagSet("md", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		aFlag := strictStringFlag{name: "a"}
+		eFlag := strictStringFlag{name: "eps"}
+		dFlag := strictInt64Flag{name: "d"}
+		fs.Var(&aFlag, "a", "comma-separated positive int64 level weights")
+		fs.Var(&eFlag, "eps", "comma-separated int64 perturbation weights")
+		fs.Var(&dFlag, "d", "positive int64 shift d")
+		if err := parseStrict(fs, rest); err != nil {
+			return 2
+		}
+		if !dFlag.set {
+			fmt.Fprintf(stderr, "error: missing required flag -d\n")
+			return 2
+		}
+		a, err := ParseInt64CSV(aFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -a: %v\n", err)
+			return 1
+		}
+		eps, err := ParseInt64CSV(eFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -eps: %v\n", err)
+			return 1
+		}
+		res, err := EvalMD(a, eps, dFlag.val)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
@@ -231,7 +294,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	default:
-		fmt.Fprintf(stderr, "unknown subcommand %q (expected weights, amp, binary, or enum)\n", cmd)
+		fmt.Fprintf(stderr, "unknown subcommand %q (expected weights, amp, md, binary, or enum)\n", cmd)
 		return 2
 	}
 }

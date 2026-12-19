@@ -10,6 +10,7 @@ verification cheap and open to everyone, with no LLM required.
 ## Key areas
 
 - [lemmas/](lemmas/) is the lemma ladder, a collection of reusable Lean results.
+- [templates/](templates/) is for cross-problem proof methods and exact-verification patterns that apply beyond one problem family.
 - [tools/](tools/) is for deterministic certificate generators and checkers
   that run without an LLM.
 - [proofs/](proofs/) is for standalone, Palomar-ready Lean 4 theorems and disproofs.

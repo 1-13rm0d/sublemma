@@ -318,12 +318,12 @@ func TestModularSieveValidationAndBudgetRejections(t *testing.T) {
 		})
 	}
 
-	// -wrapper oma is rejected fail-closed with exit 2 for modular_sieve.
-	t.Run("wrapper_oma_rejected", func(t *testing.T) {
-		specBytes := buildSieveSpecJSON(t, "oma_rej", 2, []any{1}, "15", 2, 5, 2, 65536, 100, 256, 100)
+	// Unsupported -wrapper values are rejected fail-closed with exit 2.
+	t.Run("unsupported_wrapper_rejected", func(t *testing.T) {
+		specBytes := buildSieveSpecJSON(t, "wrap_rej", 2, []any{1}, "15", 2, 5, 2, 65536, 100, 256, 100)
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{"-spec", "-", "-wrapper", "oma"}, bytes.NewReader(specBytes), &stdout, &stderr); code != 2 {
-			t.Fatalf("expected exit 2 for -wrapper oma, got %d; err=%s", code, stderr.String())
+		if code := run([]string{"-spec", "-", "-wrapper", "other"}, bytes.NewReader(specBytes), &stdout, &stderr); code != 2 {
+			t.Fatalf("expected exit 2 for unsupported -wrapper, got %d; err=%s", code, stderr.String())
 		}
 	})
 

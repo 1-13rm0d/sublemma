@@ -107,7 +107,7 @@ SHA-256, distinct states, computed transitions, and memo hits.
 | `-spec FILE` | Required. Use `-` for stdin. |
 | `-format json\|markdown\|lean` | Standard output format. Defaults to JSON. |
 | `-emit FILE` | Write Lean on completion, independently of the stdout format. The parent must already exist. |
-| `-wrapper standalone\|oma` | The default names the theorem `orbit_certificate`. OMA names it `OMA.solution` or `OMA.disproof`. Further theorems with the same base name gain numeric suffixes. |
+| `-wrapper standalone` | Names the theorem `orbit_certificate`. Further theorems with the same base name gain numeric suffixes. |
 | `-force` | Permit atomic replacement of an existing regular, singly linked destination. |
 | `-max-bytes N` | Maximum spec size. Defaults to 4,194,304 bytes. |
 
@@ -118,9 +118,7 @@ Go 1.24 on non-Linux platforms where publication uses inspected paths.
 
 Certificates define the exact typed map from the spec. Fixed replay uses
 chunked `Function.iterate` equalities. Standalone hit theorems check the target
-at the first hit and its absence at every smaller index. The OMA hit theorem
-exports an existential witness at the seed, with the checked first-hit trace
-in the file. A cycle certificate checks the prefix and cycle, proves the
+at the first hit and its absence at every smaller index. A cycle certificate checks the prefix and cycle, proves the
 periodic iterate identity by induction, and derives a counterexample to
 universal reachability for the specified map and target. A `cycle_avoid` run
 with a counterexample emits that counterexample. Other completed runs emit
@@ -144,7 +142,7 @@ Required fields: `id`, `mode` (`"modular_sieve"`), `domain` (`"nat"`),
 testing `v > floor(M / v)` before each squaring), `start`, `stop`,
 `chunk_size` (`1..2048`), `max_output_bytes` (`1..524288`), and `max_steps`,
 `max_bits`, `max_states` (including setup from `r = 0`). Only `-wrapper standalone`
-is supported (`-wrapper oma` exits `2`).
+is supported.
 
 On completion, `orbit-cert` emits a standalone Bare `Init` Lean 4 certificate
 (standard axioms only, no `sorry`, no `native_decide`) verifying the first

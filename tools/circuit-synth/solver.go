@@ -199,7 +199,7 @@ func cadical(executable string) solveFunc {
 func cadicalWithProof(executable string, capture *proofCapture) solveFunc {
 	return func(ctx context.Context, f *formula) ([]int8, bool, error) {
 		capture.Close()
-		file, err := os.CreateTemp("", "toolset-circuit-synth-*.cnf")
+		file, err := os.CreateTemp("", "sublemma-circuit-synth-*.cnf")
 		if err != nil {
 			return nil, false, err
 		}
@@ -221,7 +221,7 @@ func cadicalWithProof(executable string, capture *proofCapture) solveFunc {
 		var tracePath string
 		args := []string{"-q", cnfPath}
 		if capture != nil {
-			tf, err := os.CreateTemp("", "toolset-circuit-synth-*.lrat")
+			tf, err := os.CreateTemp("", "sublemma-circuit-synth-*.lrat")
 			if err != nil {
 				return nil, false, err
 			}

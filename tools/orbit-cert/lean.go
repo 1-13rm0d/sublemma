@@ -246,12 +246,6 @@ func renderLean(s *spec, r report, wrapper string) string {
 			continue
 		}
 		name := "orbit_certificate"
-		if wrapper == "oma" {
-			name = "OMA.solution"
-			if item.Status == cycle {
-				name = "OMA.disproof"
-			}
-		}
 		names[name]++
 		if names[name] > 1 {
 			name = fmt.Sprintf("%s_%d", name, names[name])
@@ -315,12 +309,8 @@ func emitProof(out *strings.Builder, s *spec, item outcome, index int, name, wra
 	case hit:
 		fmt.Fprintf(out, "\nprivate theorem %s_hit : orbitTarget (orbitStep^[%d] %s) = true := by\n", prefix, last, seed)
 		fmt.Fprintf(out, "  rw [%s]\n  decide +kernel\n\n", trace(last))
-		if wrapper == "oma" {
-			fmt.Fprintf(out, "theorem %s : ∃ k : Nat, orbitTarget (orbitStep^[k] %s) = true :=\n  ⟨%d, %s_hit⟩\n\n", name, seed, last, prefix)
-		} else {
-			fmt.Fprintf(out, "theorem %s : orbitTarget (orbitStep^[%d] %s) = true ∧\n", name, last, seed)
-			fmt.Fprintf(out, "    (∀ k < %d, orbitTarget (orbitStep^[k] %s) = false) :=\n  ⟨%s_hit, %s⟩\n\n", last, seed, prefix, avoid(last))
-		}
+		fmt.Fprintf(out, "theorem %s : orbitTarget (orbitStep^[%d] %s) = true ∧\n", name, last, seed)
+		fmt.Fprintf(out, "    (∀ k < %d, orbitTarget (orbitStep^[k] %s) = false) :=\n  ⟨%s_hit, %s⟩\n\n", last, seed, prefix, avoid(last))
 	case cycle:
 		emitCycle(out, s, item, prefix, name, seed, trace, avoid(last))
 	}

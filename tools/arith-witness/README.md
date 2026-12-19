@@ -8,7 +8,7 @@ emit a Lean 4 certificate for elaboration in a Mathlib project.
 go build -o build/arith-witness ./tools/arith-witness
 build/arith-witness -spec problem.json
 build/arith-witness -spec problem.json -verify-witness '{"n":"10"}'
-build/arith-witness -spec problem.json -wrapper oma -emit Certificate.lean
+build/arith-witness -spec problem.json -wrapper standalone -emit Certificate.lean
 lake env lean Certificate.lean
 ```
 
@@ -107,8 +107,7 @@ immediately before path-based publication.
 
 The default theorem derives its statement from the declared Nat/Int binders,
 prime and residue hypotheses, guards, and predicate. Bounds and symmetry
-filters restrict search. `-wrapper oma` names the theorem `OMA.solution`
-for an existential proof and `OMA.disproof` for a universal refutation.
+filters restrict search.
 Optional `imports` adds modules after the required Mathlib imports. Optional
 `"target_theorem": {"name": "My.witness", "type": "∃ n : Nat, n = 4"}`
 uses a given single-line Lean type and standalone name. In refutation mode
@@ -121,9 +120,9 @@ type independently of the Go evaluator. A finite lookup table or a modular
 reduction of a quantified statement may need a separate Lean argument to
 connect the computed witness to the original definition or theorem.
 
-## Finite-Band Chunked OMA Mode (`-finite-band`)
+## Finite-Band Chunked Mode (`-finite-band`)
 
-For bounded finite-band OMA leaves (`#1623`), pass `-finite-band spec.json`
+For bounded finite-band leaves, pass `-finite-band spec.json`
 (mutually exclusive with `-spec`, `-verify-witness`, `-wrapper`, `-max-evals`,
 `-timeout`, and `-require-found`; supports `-emit`, `-force`, `-format json|markdown|lean`,
 and `-max-bytes`) to search/re-verify witnesses in Go and emit a single-import,
@@ -132,7 +131,7 @@ declaration and `<= 50` chunk declarations per file:
 
 - `palindrome_free`: verifies `∀ x ∈ [min, max], ∀ e ∈ exponents, ¬ IsDecimalPalindrome (x ^ e)`.
 - `witness_tuple`: searches or independently re-verifies witness tuples (`sum_of_two_squares`, `sum_of_three_squares`, `sum_eq_n`) across `[min, max]`.
-- `prime_in_interval`: searches or independently re-verifies prime witnesses in `cube_plus_n` (`[n^3, n^3 + n]`), `square_plus_n` (`[n^2, n^2 + n]`), or `bertrand` (`(n, 2n]`) and emits a balanced binary product-tree `Nat.gcd` primality certificate with `noncomputable` chunk tables and dynamic tree depth fuel. Supports optional `select_mode: "cheapest"` (default `"first"`) with `candidate_limit` in `1..256` (default `16`, incompatible with explicit `primes`) to choose the prime with the lowest exact `p - 1` factorization cost among the first `candidate_limit` primes in each interval. JSON and markdown reports include `bytes_per_point` and `max_points_per_512kib` to aid batch chunking under the 512 KiB OMA file cap.
+- `prime_in_interval`: searches or independently re-verifies prime witnesses in `cube_plus_n` (`[n^3, n^3 + n]`), `square_plus_n` (`[n^2, n^2 + n]`), or `bertrand` (`(n, 2n]`) and emits a balanced binary product-tree `Nat.gcd` primality certificate with `noncomputable` chunk tables and dynamic tree depth fuel. Supports optional `select_mode: "cheapest"` (default `"first"`) with `candidate_limit` in `1..256` (default `16`, incompatible with explicit `primes`) to choose the prime with the lowest exact `p - 1` factorization cost among the first `candidate_limit` primes in each interval. JSON and markdown reports include `bytes_per_point` and `max_points_per_512kib` to aid batch chunking under a 512 KiB file cap.
 
 If any band point fails verification (e.g. a decimal palindrome hit or a composite supplied prime), `-finite-band` fails closed (exit `1`), emits a counterexample report, and writes no Lean proof.
 

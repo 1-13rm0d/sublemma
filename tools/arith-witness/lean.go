@@ -120,12 +120,6 @@ func renderLean(s *spec, r *result, wrapper string) string {
 	if s.Target != nil {
 		name = s.Target.Name
 	}
-	if wrapper == "oma" {
-		name = "OMA.solution"
-		if s.Mode == "forall_refute" {
-			name = "OMA.disproof"
-		}
-	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "-- arith-witness spec %s\n-- SHA-256 %s\n-- mode %s\n-- wrapper %s\n", s.ID, r.SpecSHA256, s.Mode, wrapper)
 	var tuple, binders, vars, witnesses []string

@@ -6,7 +6,7 @@ Uses 64-bit bit-parallel Cartesian Genetic Programming + Simulated Annealing (`C
 
 ## Usage
 
-From the `toolset` repository root:
+From the repository root:
 
 ```sh
 go build -trimpath -o /tmp/circuit-search ./tools/circuit-search

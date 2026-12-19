@@ -31,7 +31,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				Max:             20,
 				ChunkSize:       5,
 				OMAImport:       "Mathlib",
-				TargetNamespace: "OMA",
+				TargetNamespace: "Sublemma",
 				TargetName:      "solution",
 				Exponents:       []uint64{2, 3},
 			},
@@ -43,7 +43,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				"def fbCheckPalFree (x : Nat) : Bool :=",
 				"private theorem fb_chunk_0 : fbCheckRange 12 5 = true := by",
 				"private theorem fb_chunk_1 : fbCheckRange 17 4 = true := by",
-				"theorem OMA.solution : ∀ x : Nat, 12 ≤ x → x ≤ 20 → ∀ e ∈ ([2, 3] : List Nat), ¬ IsDecimalPalindrome (x ^ e) := by",
+				"theorem Sublemma.solution : ∀ x : Nat, 12 ≤ x → x ≤ 20 → ∀ e ∈ ([2, 3] : List Nat), ¬ IsDecimalPalindrome (x ^ e) := by",
 			},
 		},
 		{
@@ -55,7 +55,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				Max:             6,
 				ChunkSize:       3,
 				OMAImport:       "Mathlib",
-				TargetNamespace: "OMA",
+				TargetNamespace: "Sublemma",
 				TargetName:      "solution",
 				Relation:        "sum_of_three_squares",
 				SearchBound:     10,
@@ -67,7 +67,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				"private theorem fb_chunk_0 : fbCheckWitnessChunk 1 3 fbChunkTable_0 = true := by",
 				"private theorem fb_chunk_1 : fbCheckWitnessChunk 4 3 fbChunkTable_1 = true := by",
 				"exact fb_witness_chunk_mem fb_chunk_0",
-				"theorem OMA.solution : ∀ n : Nat, 1 ≤ n → n ≤ 6 → ∃ t : Nat × Nat × Nat, fbRel n t = true := by",
+				"theorem Sublemma.solution : ∀ n : Nat, 1 ≤ n → n ≤ 6 → ∃ t : Nat × Nat × Nat, fbRel n t = true := by",
 			},
 		},
 		{
@@ -79,7 +79,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				Max:             5,
 				ChunkSize:       2,
 				OMAImport:       "Mathlib",
-				TargetNamespace: "OMA",
+				TargetNamespace: "Sublemma",
 				TargetName:      "solution",
 				IntervalKind:    "cube_plus_n",
 			},
@@ -94,7 +94,7 @@ func TestFiniteBandGoldenShapes(t *testing.T) {
 				"private theorem fb_chunk_0 : fbCheckPrimeChunk 3 2 fbPrimeChunk_0 = true := by",
 				"private theorem fb_chunk_1 : fbCheckPrimeChunk 5 1 fbPrimeChunk_1 = true := by",
 				"exact fb_prime_chunk_mem fb_chunk_0",
-				"theorem OMA.solution : ∀ n : Nat, 3 ≤ n → n ≤ 5 → ∃ p : Nat, fbInInterval n p = true ∧ Nat.Prime p := by",
+				"theorem Sublemma.solution : ∀ n : Nat, 3 ≤ n → n ≤ 5 → ∃ p : Nat, fbInInterval n p = true ∧ Nat.Prime p := by",
 			},
 		},
 	}
@@ -323,7 +323,7 @@ func TestFiniteBandNegativeControlsAndEdgeCases(t *testing.T) {
 	// 7. Unsupported -spec-only flag rejected in -finite-band mode.
 	outBuf.Reset()
 	errBuf.Reset()
-	if code := run([]string{"-finite-band", palSpecPath, "-wrapper", "oma"}, strings.NewReader(""), &outBuf, &errBuf); code != 2 {
+	if code := run([]string{"-finite-band", palSpecPath, "-wrapper", "other"}, strings.NewReader(""), &outBuf, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 for -wrapper with -finite-band, got %d", code)
 	}
 

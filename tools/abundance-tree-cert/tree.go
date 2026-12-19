@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"sort"
 )
 
 var (
@@ -18,6 +19,7 @@ type TreeNode struct {
 	Kind    string    `json:"kind"`
 	Slot    int       `json:"slot,omitempty"`
 	Divisor uint64    `json:"divisor,omitempty"`
+	Primes  []uint64  `json:"primes,omitempty"`
 	Mid     uint64    `json:"mid,omitempty"`
 	Left    *TreeNode `json:"left,omitempty"`
 	Right   *TreeNode `json:"right,omitempty"`
@@ -29,14 +31,18 @@ type VerifyStats struct {
 	LeafCounts map[string]int
 }
 
-// sigmaPrimePower computes (1 + p + ... + p^e, p^e) exactly. Invalid
+// sigmaPrimePower computes the mode's divisor sum and p^e exactly. Invalid
 // arguments are rejected before allocating arbitrary-precision integers.
-func sigmaPrimePower(p, e uint64) (sigma, pow *big.Int) {
+func (s Spec) sigmaPrimePower(p, e uint64) (sigma, pow *big.Int) {
 	if p < 2 || p > maxPrimeBound || e > maxExpBound {
 		return nil, nil
 	}
 
 	base := new(big.Int).SetUint64(p)
+	if s.Mode == "unitary_perfect" {
+		pow = new(big.Int).Exp(base, new(big.Int).SetUint64(e), nil)
+		return new(big.Int).Add(pow, big.NewInt(1)), pow
+	}
 	sigma = big.NewInt(1)
 	pow = big.NewInt(1)
 	for i := uint64(0); i < e; i++ {
@@ -57,9 +63,9 @@ func multiplyRatio(num, den, n, d *big.Int) {
 }
 
 // boxBounds returns exact lower and upper bounds for the abundance ratio.
-// The finite geometric sum increases with the exponent and decreases with
-// the prime. Infinite endpoints use the corresponding limiting bounds.
-func boxBounds(box []SlotBound) (minNum, minDen, maxNum, maxDen *big.Int) {
+// Both ratios decrease with the prime. Only the ordinary geometric sum
+// increases with the exponent.
+func (spec Spec) boxBounds(box []SlotBound) (minNum, minDen, maxNum, maxDen *big.Int) {
 	if len(box) == 0 || len(box) > maxPrimeSlots {
 		return nil, nil, nil, nil
 	}
@@ -78,13 +84,24 @@ func boxBounds(box []SlotBound) (minNum, minDen, maxNum, maxDen *big.Int) {
 	maxNum, maxDen = big.NewInt(1), big.NewInt(1)
 
 	for _, b := range box {
+		if spec.Mode == "unitary_perfect" {
+			// 1 + 1/p^e decreases in both coordinates. Either infinite
+			// endpoint makes the lower factor one.
+			if b.MaxPrime != 0 && b.MaxExp != 0 {
+				n, d := spec.sigmaPrimePower(b.MaxPrime, b.MaxExp)
+				multiplyRatio(minNum, minDen, n, d)
+			}
+			n, d := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
+			multiplyRatio(maxNum, maxDen, n, d)
+			continue
+		}
 		if b.MaxPrime != 0 {
-			n, d := sigmaPrimePower(b.MaxPrime, b.MinExp)
+			n, d := spec.sigmaPrimePower(b.MaxPrime, b.MinExp)
 			multiplyRatio(minNum, minDen, n, d)
 		}
 
 		if b.MaxExp != 0 {
-			n, d := sigmaPrimePower(b.MinPrime, b.MaxExp)
+			n, d := spec.sigmaPrimePower(b.MinPrime, b.MaxExp)
 			multiplyRatio(maxNum, maxDen, n, d)
 		} else {
 			n := new(big.Int).SetUint64(b.MinPrime)
@@ -98,7 +115,7 @@ func boxBounds(box []SlotBound) (minNum, minDen, maxNum, maxDen *big.Int) {
 
 // checkLeafU excludes the entire box using an upper abundance bound.
 func checkLeafU(spec Spec, box []SlotBound) bool {
-	_, _, maxNum, maxDen := boxBounds(box)
+	_, _, maxNum, maxDen := spec.boxBounds(box)
 	if maxNum == nil {
 		return false
 	}
@@ -106,7 +123,7 @@ func checkLeafU(spec Spec, box []SlotBound) bool {
 	switch spec.Mode {
 	case "quasi_perfect":
 		return maxNum.Cmp(new(big.Int).Lsh(maxDen, 1)) <= 0
-	case "odd_weird":
+	case "odd_perfect", "odd_weird", "unitary_perfect":
 		return maxNum.Cmp(new(big.Int).Lsh(maxDen, 1)) < 0
 	case "ratio_window":
 		if spec.TargetLoNum == 0 || spec.TargetLoDen == 0 {
@@ -124,14 +141,18 @@ func checkLeafU(spec Spec, box []SlotBound) bool {
 // proper fixed divisor whose abundance is already at least two.
 func checkLeafL(spec Spec, box []SlotBound) bool {
 	switch spec.Mode {
+	case "odd_perfect", "unitary_perfect":
+		minNum, minDen, _, _ := spec.boxBounds(box)
+		return minNum != nil && minNum.Cmp(new(big.Int).Lsh(minDen, 1)) > 0
+
 	case "quasi_perfect":
-		minNum, minDen, _, _ := boxBounds(box)
+		minNum, minDen, _, _ := spec.boxBounds(box)
 		if minNum == nil {
 			return false
 		}
 		minN := big.NewInt(1)
 		for _, b := range box {
-			_, pow := sigmaPrimePower(b.MinPrime, b.MinExp)
+			_, pow := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
 			if pow == nil {
 				return false
 			}
@@ -166,7 +187,7 @@ func checkLeafL(spec Spec, box []SlotBound) bool {
 			if b.MinExp == 0 {
 				return false
 			}
-			n, d := sigmaPrimePower(b.MinPrime, b.MinExp)
+			n, d := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
 			if n == nil {
 				return false
 			}
@@ -178,7 +199,7 @@ func checkLeafL(spec Spec, box []SlotBound) bool {
 		if spec.TargetHiNum == 0 || spec.TargetHiDen == 0 {
 			return false
 		}
-		minNum, minDen, _, _ := boxBounds(box)
+		minNum, minDen, _, _ := spec.boxBounds(box)
 		if minNum == nil {
 			return false
 		}
@@ -204,20 +225,844 @@ func checkLeafN(box []SlotBound, slot int, divisor uint64) bool {
 
 // checkLeafX witnesses the forbidden divisibility of a fixed sigma factor.
 func checkLeafX(spec Spec, box []SlotBound, slot int) bool {
-	if spec.ForbiddenSigmaMod < 2 || spec.ForbiddenSigmaMod > maxModulus ||
-		slot < 0 || slot >= len(box) {
+	if slot < 0 || slot >= len(box) {
 		return false
 	}
 	b := box[slot]
 	if b.MinPrime != b.MaxPrime || b.MinExp != b.MaxExp || b.MinExp == 0 {
 		return false
 	}
-	sigma, _ := sigmaPrimePower(b.MinPrime, b.MinExp)
+	sigma, _ := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
 	if sigma == nil {
+		return false
+	}
+	if spec.Mode == "odd_perfect" {
+		if new(big.Int).Mod(sigma, big.NewInt(4)).Sign() == 0 {
+			return true
+		}
+		for _, m := range spec.ForbiddenSigmaMods {
+			if m >= 2 && m <= maxModulus && new(big.Int).Mod(sigma, new(big.Int).SetUint64(m)).Sign() == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	if spec.ForbiddenSigmaMod < 2 || spec.ForbiddenSigmaMod > maxModulus {
 		return false
 	}
 	mod := new(big.Int).SetUint64(spec.ForbiddenSigmaMod)
 	return new(big.Int).Mod(sigma, mod).Sign() == 0
+}
+
+// checkLeafF witnesses an odd prime divisor r of sigma(p^e) at a fixed slot
+// that cannot fit into any other slot's prime interval or Euler parity.
+func checkLeafF(spec Spec, box []SlotBound, slot int, r uint64) bool {
+	if spec.Mode != "odd_perfect" || slot < 0 || slot >= len(box) {
+		return false
+	}
+	if r < 3 || r > maxPrimeBound || r%2 == 0 || smallestDivisor(r) != 0 {
+		return false
+	}
+	b := box[slot]
+	if b.MinPrime != b.MaxPrime || b.MinExp != b.MaxExp || b.MinExp == 0 {
+		return false
+	}
+	if r == b.MinPrime {
+		return false
+	}
+	sigma, _ := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
+	if sigma == nil || new(big.Int).Mod(sigma, new(big.Int).SetUint64(r)).Sign() != 0 {
+		return false
+	}
+	for j, other := range box {
+		if j == slot {
+			continue
+		}
+		if r < other.MinPrime {
+			continue
+		}
+		if other.MaxPrime != 0 && r > other.MaxPrime {
+			continue
+		}
+		if spec.EulerSlot != nil && j == *spec.EulerSlot && r%4 != 1 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func findForcingPrime(spec Spec, box []SlotBound) (int, uint64, bool) {
+	if spec.Mode != "odd_perfect" {
+		return 0, 0, false
+	}
+	for i, b := range box {
+		if b.MinPrime != b.MaxPrime || b.MinExp != b.MaxExp || b.MinExp == 0 {
+			continue
+		}
+		sigma, _ := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
+		if sigma == nil {
+			continue
+		}
+		// Bounded trial division for small forced odd prime divisors of sigma(p^e).
+		rem := new(big.Int).Set(sigma)
+		for rem.Bit(0) == 0 {
+			rem.Rsh(rem, 1)
+		}
+		for r := uint64(3); r <= 10000 && rem.Cmp(big.NewInt(1)) > 0; r += 2 {
+			if smallestDivisor(r) != 0 {
+				continue
+			}
+			rb := new(big.Int).SetUint64(r)
+			if new(big.Int).Mod(rem, rb).Sign() == 0 {
+				for new(big.Int).Mod(rem, rb).Sign() == 0 {
+					rem.Quo(rem, rb)
+				}
+				if checkLeafF(spec, box, i, r) {
+					return i, r, true
+				}
+			}
+		}
+		if rem.Cmp(big.NewInt(1)) > 0 && rem.IsUint64() {
+			r := rem.Uint64()
+			if r <= maxPrimeBound && checkLeafF(spec, box, i, r) {
+				return i, r, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// checkLeafJ verifies the joint prime multiplicity upper bound at recipient slot r
+// in odd_perfect mode: every other slot must have finite prime/exponent upper bounds,
+// Q = box[r].MinPrime >= 3, and the sum of individual multiplicity caps
+// b_i = max { b >= 0 : Q^b <= sigma(P_i^{E_i}) } (geometric sum 1 + P_i + ... + P_i^{E_i})
+// minus (m - 1) for each (e, b_i) group of m > 0 sources with fixed even exponent
+// e >= 4 and positive cap b_i must be strictly less than box[r].MinExp. Small-root
+// counting gives (e/2+2)*(e/2+1)/2 > e+1 (e=2 is excluded because 7,11 both send 19^1).
+func checkLeafJ(spec Spec, box []SlotBound, r int) bool {
+	if spec.Mode != "odd_perfect" || r < 0 || r >= len(box) {
+		return false
+	}
+	qMin := box[r].MinPrime
+	if qMin < 3 {
+		return false
+	}
+	qb := new(big.Int).SetUint64(qMin)
+	type groupKey struct {
+		e uint64
+		b uint64
+	}
+	groups := make(map[groupKey]uint64)
+	var totalCap uint64
+	for i, s := range box {
+		if i == r {
+			continue
+		}
+		if s.MaxPrime == 0 || s.MaxExp == 0 {
+			return false
+		}
+		sigma, _ := spec.sigmaPrimePower(s.MaxPrime, s.MaxExp)
+		if sigma == nil {
+			return false
+		}
+		var b uint64
+		z := new(big.Int).Set(sigma)
+		for z.Cmp(qb) >= 0 {
+			z.Quo(z, qb)
+			b++
+		}
+		totalCap += b
+		if b > 0 && s.MinExp == s.MaxExp && s.MinExp >= 4 && s.MinExp%2 == 0 {
+			groups[groupKey{e: s.MinExp, b: b}]++
+		}
+	}
+	var discount uint64
+	for _, count := range groups {
+		if count > 1 {
+			discount += count - 1
+		}
+	}
+	return totalCap-discount < box[r].MinExp
+}
+
+func findJointMultiplicityRecipient(spec Spec, box []SlotBound) (int, bool) {
+	if spec.Mode != "odd_perfect" {
+		return 0, false
+	}
+	for r := range box {
+		if checkLeafJ(spec, box, r) {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+const maxOrderPrimes = 8
+
+// orderSupportMask returns the bitmask of primes in hs dividing t = e + 1 when
+// every prime divisor of t belongs to hs (and 0 otherwise, meaning unfiltered).
+func orderSupportMask(t uint64, hs []uint64) uint64 {
+	if t <= 1 {
+		return 0
+	}
+	rem := t
+	var mask uint64
+	for k, h := range hs {
+		if rem%h == 0 {
+			mask |= 1 << uint(k)
+			for rem%h == 0 {
+				rem /= h
+			}
+		}
+	}
+	if rem != 1 {
+		return 0
+	}
+	return mask
+}
+
+// checkLeafO combines order restrictions across fixed positive even-exponent
+// sources at a single variable odd recipient slot r (3 <= Q <= q <= R) with
+// J's valuation caps and (e, b_i) group discounts.
+func checkLeafO(spec Spec, box []SlotBound, r int, hs []uint64) bool {
+	if spec.Mode != "odd_perfect" || r < 0 || r >= len(box) {
+		return false
+	}
+	qMin := box[r].MinPrime
+	qMax := box[r].MaxPrime
+	minExp := box[r].MinExp
+	if qMin < 3 || qMax == 0 || qMax < qMin || minExp == 0 {
+		return false
+	}
+	if len(hs) == 0 || len(hs) > maxOrderPrimes {
+		return false
+	}
+	for i, h := range hs {
+		if h < 3 || h >= qMin || h > maxPrimeBound || h%2 == 0 || smallestDivisor(h) != 0 {
+			return false
+		}
+		if i > 0 && h <= hs[i-1] {
+			return false
+		}
+	}
+
+	type sourceInfo struct {
+		cap         uint64
+		exp         uint64
+		isGroup     bool
+		supportMask uint64
+	}
+	qb := new(big.Int).SetUint64(qMin)
+	sources := make([]sourceInfo, 0, len(box)-1)
+	for i, s := range box {
+		if i == r {
+			continue
+		}
+		if s.MaxPrime == 0 || s.MaxExp == 0 {
+			return false
+		}
+		sigma, _ := spec.sigmaPrimePower(s.MaxPrime, s.MaxExp)
+		if sigma == nil {
+			return false
+		}
+		var b uint64
+		z := new(big.Int).Set(sigma)
+		for z.Cmp(qb) >= 0 {
+			z.Quo(z, qb)
+			b++
+		}
+		var sup uint64
+		fixedEven := s.MinExp == s.MaxExp && s.MaxExp > 0 && s.MaxExp%2 == 0
+		if fixedEven {
+			sup = orderSupportMask(s.MaxExp+1, hs)
+		}
+		isGroup := b > 0 && fixedEven && s.MaxExp >= 4
+		sources = append(sources, sourceInfo{
+			cap:         b,
+			exp:         s.MaxExp,
+			isGroup:     isGroup,
+			supportMask: sup,
+		})
+	}
+
+	type groupKey struct {
+		e uint64
+		b uint64
+	}
+	rMinus1 := qMax - 1
+	qMinus2 := qMin - 2
+	totalSubsets := 1 << uint(len(hs))
+	retained := false
+	var maxCap uint64
+
+	for mask := 0; mask < totalSubsets; mask++ {
+		// Compute m = 2 * prod_{k in mask} hs[k] with capping against R - 1.
+		m := uint64(2)
+		overflow := m > rMinus1
+		if !overflow {
+			for k, h := range hs {
+				if (mask>>uint(k))&1 == 0 {
+					continue
+				}
+				if m > rMinus1/h {
+					overflow = true
+					break
+				}
+				m *= h
+			}
+		}
+		if overflow || (rMinus1/m) <= (qMinus2/m) {
+			continue
+		}
+		retained = true
+		var total uint64
+		groups := make(map[groupKey]uint64)
+		for _, src := range sources {
+			if src.supportMask != 0 && (src.supportMask&uint64(mask)) == 0 {
+				continue
+			}
+			total += src.cap
+			if src.isGroup {
+				groups[groupKey{e: src.exp, b: src.cap}]++
+			}
+		}
+		var discount uint64
+		for _, count := range groups {
+			if count > 1 {
+				discount += count - 1
+			}
+		}
+		capVal := total - discount
+		if capVal > maxCap {
+			maxCap = capVal
+		}
+	}
+	return retained && maxCap < minExp
+}
+
+func findOrderRestrictedRecipient(spec Spec, box []SlotBound) (int, []uint64, bool) {
+	if spec.Mode != "odd_perfect" {
+		return 0, nil, false
+	}
+	for r, sr := range box {
+		qMin := sr.MinPrime
+		qMax := sr.MaxPrime
+		if qMin < 3 || qMax == 0 || qMax < qMin || sr.MinExp == 0 {
+			continue
+		}
+		// Require finite upper bounds on every other slot before scanning divisors.
+		allFinite := true
+		qb := new(big.Int).SetUint64(qMin)
+		freq := make(map[uint64]int)
+		for i, s := range box {
+			if i == r {
+				continue
+			}
+			if s.MaxPrime == 0 || s.MaxExp == 0 {
+				allFinite = false
+				break
+			}
+			if s.MinExp != s.MaxExp || s.MaxExp == 0 || s.MaxExp%2 != 0 {
+				continue
+			}
+			sigma, _ := spec.sigmaPrimePower(s.MaxPrime, s.MaxExp)
+			if sigma == nil || sigma.Cmp(qb) < 0 {
+				continue
+			}
+			t := s.MaxExp + 1
+			for d := uint64(3); d <= t/d; d += 2 {
+				if t%d == 0 {
+					if d < qMin && smallestDivisor(d) == 0 {
+						freq[d]++
+					}
+					for t%d == 0 {
+						t /= d
+					}
+				}
+			}
+			if t >= 3 && t < qMin && t%2 != 0 && t <= maxPrimeBound && smallestDivisor(t) == 0 {
+				freq[t]++
+			}
+		}
+		if !allFinite || len(freq) == 0 {
+			continue
+		}
+		cands := make([]uint64, 0, len(freq))
+		for p := range freq {
+			cands = append(cands, p)
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			if freq[cands[i]] != freq[cands[j]] {
+				return freq[cands[i]] > freq[cands[j]]
+			}
+			return cands[i] < cands[j]
+		})
+		if len(cands) > maxOrderPrimes {
+			cands = cands[:maxOrderPrimes]
+		}
+		sort.Slice(cands, func(i, j int) bool { return cands[i] < cands[j] })
+		if checkLeafO(spec, box, r, cands) {
+			return r, cands, true
+		}
+	}
+	return 0, nil, false
+}
+
+func orderHitsInterval(l, h, d uint64) bool {
+	if l <= d && d <= h {
+		return true
+	}
+	twoD := 2 * d
+	return (h-1)/twoD > (l-2)/twoD
+}
+
+// orderAllowsInterval returns true if a source with fixed positive even exponent e
+// could have an odd prime divisor q in [l, h] dividing sigma(p^e). By order theory
+// (Nielsen 2006), either q | (e+1) or some odd prime l_p | (e+1) satisfies 2*l_p | (q-1).
+// Returns true (edge preserved) on any invalid/unbounded input.
+func orderAllowsInterval(e, l, h uint64) bool {
+	if e == 0 || e%2 != 0 || l < 2 || h == 0 || h < l || e >= maxExpBound {
+		return true
+	}
+	rem := e + 1
+	for d := uint64(3); d <= rem/d; d += 2 {
+		if rem%d == 0 {
+			if orderHitsInterval(l, h, d) {
+				return true
+			}
+			for rem%d == 0 {
+				rem /= d
+			}
+		}
+	}
+	if rem > 1 {
+		return orderHitsInterval(l, h, rem)
+	}
+	return false
+}
+
+// canExcludeEdgeWithSigma returns true if the directed divisor-sum edge src -> dst
+// is provably impossible over the box via either:
+//  1. size bound: finite src upper bounds satisfy sigma(P, E) < L, or
+//  2. order bound: fixed positive even src exponent and finite dst interval [L, H]
+//     where no odd prime factor l | (e+1) satisfies l in [L, H] or q = 1 (mod 2l).
+//
+// Any missing bound or failed arithmetic preserves the edge (returns false).
+func canExcludeEdgeWithSigma(src, dst SlotBound, sigma *big.Int) bool {
+	if sigma != nil && dst.MinPrime > 0 && sigma.Cmp(new(big.Int).SetUint64(dst.MinPrime)) < 0 {
+		return true
+	}
+	if src.MinExp == src.MaxExp && src.MaxExp > 0 && src.MaxExp%2 == 0 &&
+		dst.MinPrime >= 2 && dst.MaxPrime > 0 && dst.MaxPrime >= dst.MinPrime {
+		if !orderAllowsInterval(src.MaxExp, dst.MinPrime, dst.MaxPrime) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkLeafC verifies that cut is a nonempty proper strictly-increasing list of
+// slot indices in bounds with no possible incoming divisor-sum edge from outside.
+func checkLeafC(spec Spec, box []SlotBound, cut []uint64) bool {
+	n := len(box)
+	if spec.Mode != "odd_perfect" || n < 2 || len(cut) == 0 || len(cut) >= n {
+		return false
+	}
+	inCut := make([]bool, n)
+	for k, j := range cut {
+		if j >= uint64(n) {
+			return false
+		}
+		if k > 0 && j <= cut[k-1] {
+			return false
+		}
+		inCut[j] = true
+	}
+	for i, src := range box {
+		if inCut[i] {
+			continue
+		}
+		var sigma *big.Int
+		if src.MaxPrime > 0 && src.MaxExp > 0 {
+			sigma, _ = spec.sigmaPrimePower(src.MaxPrime, src.MaxExp)
+		}
+		for _, j := range cut {
+			if !canExcludeEdgeWithSigma(src, box[j], sigma) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// findDirectedCut computes the overestimate divisor-sum graph once per box and
+// returns a deterministic source SCC (least minimum slot among source SCCs) when
+// the condensation graph has more than one SCC.
+func findDirectedCut(spec Spec, box []SlotBound) ([]uint64, bool) {
+	n := len(box)
+	if spec.Mode != "odd_perfect" || n < 2 {
+		return nil, false
+	}
+	sigmas := make([]*big.Int, n)
+	for i, src := range box {
+		if src.MaxPrime > 0 && src.MaxExp > 0 {
+			sigmas[i], _ = spec.sigmaPrimePower(src.MaxPrime, src.MaxExp)
+		}
+	}
+	reach := make([][]bool, n)
+	for i := range box {
+		row := make([]bool, n)
+		row[i] = true
+		for j := range box {
+			if i == j {
+				continue
+			}
+			if !canExcludeEdgeWithSigma(box[i], box[j], sigmas[i]) {
+				row[j] = true
+			}
+		}
+		reach[i] = row
+	}
+	for k := 0; k < n; k++ {
+		for i := 0; i < n; i++ {
+			if !reach[i][k] {
+				continue
+			}
+			for j := 0; j < n; j++ {
+				if reach[k][j] {
+					reach[i][j] = true
+				}
+			}
+		}
+	}
+	for v := 0; v < n; v++ {
+		inSCC := make([]bool, n)
+		var cut []uint64
+		for u := 0; u < n; u++ {
+			if reach[v][u] && reach[u][v] {
+				inSCC[u] = true
+				cut = append(cut, uint64(u))
+			}
+		}
+		if len(cut) == n {
+			return nil, false
+		}
+		isSource := true
+		for i := 0; i < n; i++ {
+			if !inSCC[i] && reach[i][v] {
+				isSource = false
+				break
+			}
+		}
+		if isSource {
+			return cut, true
+		}
+	}
+	return nil, false
+}
+
+// checkLeafV witnesses an odd prime r whose forced total multiplicity D across
+// positive fixed slots' sigma(p^e) strictly exceeds the maximum exponent C
+// among all slots whose prime interval and Euler parity permit r.
+func checkLeafV(spec Spec, box []SlotBound, r uint64) bool {
+	if spec.Mode != "odd_perfect" {
+		return false
+	}
+	if r < 3 || r > maxPrimeBound || r%2 == 0 || smallestDivisor(r) != 0 {
+		return false
+	}
+	rb := new(big.Int).SetUint64(r)
+	demand := 0
+	rem := new(big.Int)
+	for _, s := range box {
+		if s.MinPrime != s.MaxPrime || s.MinExp != s.MaxExp || s.MinExp == 0 {
+			continue
+		}
+		sigma, _ := spec.sigmaPrimePower(s.MinPrime, s.MinExp)
+		if sigma == nil {
+			continue
+		}
+		cur := new(big.Int).Set(sigma)
+		for {
+			cur.QuoRem(cur, rb, rem)
+			if rem.Sign() != 0 {
+				break
+			}
+			demand++
+		}
+	}
+	var maxCap uint64
+	for j, s := range box {
+		if r < s.MinPrime || (s.MaxPrime != 0 && r > s.MaxPrime) {
+			continue
+		}
+		if spec.EulerSlot != nil && j == *spec.EulerSlot && r%4 != 1 {
+			continue
+		}
+		if s.MaxExp == 0 {
+			return false
+		}
+		if s.MaxExp > maxCap {
+			maxCap = s.MaxExp
+		}
+	}
+	return uint64(demand) > maxCap
+}
+
+func forcedOddPrimeDemand(spec Spec, box []SlotBound, r uint64) uint64 {
+	rb := new(big.Int).SetUint64(r)
+	var demand uint64
+	rem := new(big.Int)
+	for _, s := range box {
+		if s.MinPrime != s.MaxPrime || s.MinExp != s.MaxExp || s.MinExp == 0 {
+			continue
+		}
+		sigma, _ := spec.sigmaPrimePower(s.MinPrime, s.MinExp)
+		if sigma == nil {
+			continue
+		}
+		cur := new(big.Int).Set(sigma)
+		for {
+			cur.QuoRem(cur, rb, rem)
+			if rem.Sign() != 0 {
+				break
+			}
+			demand++
+		}
+	}
+	return demand
+}
+
+// checkLeafP certifies in odd_perfect mode that a strictly increasing list of
+// distinct forced odd primes (each with positive total valuation demand across
+// fixed positive slots) cannot be greedily placed into strictly increasing
+// compatible slots. Because true slot positions strictly increase and every
+// true solution contains each forced prime with exponent >= demand, failure of
+// the forward greedy cursor excludes the entire box.
+func checkLeafP(spec Spec, box []SlotBound, primes []uint64) bool {
+	if spec.Mode != "odd_perfect" {
+		return false
+	}
+	if len(primes) == 0 || len(primes) > len(box)+1 {
+		return false
+	}
+	demands := make([]uint64, len(primes))
+	for i, r := range primes {
+		if r < 3 || r > maxPrimeBound || r%2 == 0 || smallestDivisor(r) != 0 {
+			return false
+		}
+		if i > 0 && r <= primes[i-1] {
+			return false
+		}
+		d := forcedOddPrimeDemand(spec, box, r)
+		if d == 0 {
+			return false
+		}
+		demands[i] = d
+	}
+	cursor := 0
+	for i, r := range primes {
+		d := demands[i]
+		placed := false
+		for cursor < len(box) {
+			s := box[cursor]
+			j := cursor
+			cursor++
+			if r < s.MinPrime || (s.MaxPrime != 0 && r > s.MaxPrime) {
+				continue
+			}
+			if spec.EulerSlot != nil && j == *spec.EulerSlot && r%4 != 1 {
+				continue
+			}
+			if s.MaxExp != 0 && d > s.MaxExp {
+				continue
+			}
+			placed = true
+			break
+		}
+		if !placed {
+			return true
+		}
+	}
+	return false
+}
+
+func findOrderedPlacementPrimes(spec Spec, box []SlotBound) ([]uint64, bool) {
+	if spec.Mode != "odd_perfect" || len(box) == 0 {
+		return nil, false
+	}
+	seen := make(map[uint64]bool)
+	var candidates []uint64
+	for _, b := range box {
+		if b.MinPrime != b.MaxPrime || b.MinExp != b.MaxExp || b.MinExp == 0 {
+			continue
+		}
+		sigma, _ := spec.sigmaPrimePower(b.MinPrime, b.MaxExp)
+		if sigma == nil {
+			continue
+		}
+		rem := new(big.Int).Set(sigma)
+		for rem.Bit(0) == 0 {
+			rem.Rsh(rem, 1)
+		}
+		for r := uint64(3); r <= 10000 && rem.Cmp(big.NewInt(1)) > 0; r += 2 {
+			if smallestDivisor(r) != 0 {
+				continue
+			}
+			rb := new(big.Int).SetUint64(r)
+			if new(big.Int).Mod(rem, rb).Sign() == 0 {
+				for new(big.Int).Mod(rem, rb).Sign() == 0 {
+					rem.Quo(rem, rb)
+				}
+				if !seen[r] {
+					seen[r] = true
+					candidates = append(candidates, r)
+				}
+			}
+		}
+		if rem.Cmp(big.NewInt(1)) > 0 && rem.IsUint64() {
+			r := rem.Uint64()
+			if r >= 3 && r <= maxPrimeBound && r%2 != 0 && smallestDivisor(r) == 0 && !seen[r] {
+				seen[r] = true
+				candidates = append(candidates, r)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, false
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i] < candidates[j] })
+	limit := len(box) + 1
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	if checkLeafP(spec, box, candidates) {
+		return candidates, true
+	}
+	return nil, false
+}
+
+func findForcedMultiplicityPrime(spec Spec, box []SlotBound) (uint64, bool) {
+	if spec.Mode != "odd_perfect" {
+		return 0, false
+	}
+	seen := make(map[uint64]bool)
+	var candidates []uint64
+	for _, b := range box {
+		if b.MinPrime != b.MaxPrime || b.MinExp != b.MaxExp || b.MinExp == 0 {
+			continue
+		}
+		sigma, _ := spec.sigmaPrimePower(b.MinPrime, b.MinExp)
+		if sigma == nil {
+			continue
+		}
+		rem := new(big.Int).Set(sigma)
+		for rem.Bit(0) == 0 {
+			rem.Rsh(rem, 1)
+		}
+		for r := uint64(3); r <= 10000 && rem.Cmp(big.NewInt(1)) > 0; r += 2 {
+			if smallestDivisor(r) != 0 {
+				continue
+			}
+			rb := new(big.Int).SetUint64(r)
+			if new(big.Int).Mod(rem, rb).Sign() == 0 {
+				for new(big.Int).Mod(rem, rb).Sign() == 0 {
+					rem.Quo(rem, rb)
+				}
+				if !seen[r] {
+					seen[r] = true
+					candidates = append(candidates, r)
+				}
+			}
+		}
+		if rem.Cmp(big.NewInt(1)) > 0 && rem.IsUint64() {
+			r := rem.Uint64()
+			if r <= maxPrimeBound && !seen[r] {
+				seen[r] = true
+				candidates = append(candidates, r)
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i] < candidates[j] })
+	for _, r := range candidates {
+		if checkLeafV(spec, box, r) {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+func powCapped(base, exp, limit uint64) (uint64, bool) {
+	if limit == 0 {
+		return 0, false
+	}
+	res := uint64(1)
+	for exp > 0 {
+		if exp&1 == 1 {
+			if res > limit/base {
+				return 0, false
+			}
+			res *= base
+		}
+		exp >>= 1
+		if exp > 0 {
+			if base > limit/base {
+				return 0, false
+			}
+			base *= base
+		}
+	}
+	return res, true
+}
+
+// checkLeafG excludes odd_perfect or unitary_perfect boxes when an unbounded
+// component i < j is omitted and the suffix starting at j has min_prime
+// m > 4 * (n - j) * B, where B is the product of max_prime^max_exp over
+// all slots l < j except l == i.
+func checkLeafG(spec Spec, box []SlotBound, i, j int) bool {
+	if spec.Mode != "odd_perfect" && spec.Mode != "unitary_perfect" {
+		return false
+	}
+	if i < 0 || i >= j || j >= len(box) {
+		return false
+	}
+	m := box[j].MinPrime
+	r := uint64(len(box) - j)
+	if m <= 4*r {
+		return false
+	}
+	limit := (m - 1) / (4 * r)
+	prodB := uint64(1)
+	for l := 0; l < j; l++ {
+		if l == i {
+			continue
+		}
+		s := box[l]
+		if s.MaxPrime == 0 || s.MaxExp == 0 {
+			return false
+		}
+		factor, ok := powCapped(s.MaxPrime, s.MaxExp, limit)
+		if !ok || prodB > limit/factor {
+			return false
+		}
+		prodB *= factor
+	}
+	return true
+}
+
+func findSuffixGap(spec Spec, box []SlotBound) (int, int, bool) {
+	if spec.Mode != "odd_perfect" && spec.Mode != "unitary_perfect" {
+		return 0, 0, false
+	}
+	for j := 1; j < len(box); j++ {
+		for i := 0; i < j; i++ {
+			if checkLeafG(spec, box, i, j) {
+				return i, j, true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 // propagateBox makes a private copy and enforces strict prime ordering.
@@ -279,7 +1124,13 @@ func propagateBox(box []SlotBound, oddOnly bool) ([]SlotBound, bool) {
 	return out, true
 }
 
-func exponentStep(spec Spec) uint64 {
+func exponentStep(spec Spec, slot int) uint64 {
+	if spec.Mode == "odd_perfect" {
+		if spec.EulerSlot != nil && slot == *spec.EulerSlot {
+			return 4
+		}
+		return 2
+	}
 	if spec.EvenExps {
 		return 2
 	}
@@ -320,7 +1171,7 @@ func splitExponent(spec Spec, box []SlotBound, slot int) ([]SlotBound, []SlotBou
 		return nil, nil, false
 	}
 	b := box[slot]
-	step := exponentStep(spec)
+	step := exponentStep(spec, slot)
 	if b.MinExp < 1 || b.MinExp > maxExpBound-step {
 		return nil, nil, false
 	}
@@ -362,18 +1213,39 @@ func searchLeaf(spec Spec, box []SlotBound) *TreeNode {
 			}
 		}
 	}
-	if spec.ForbiddenSigmaMod >= 2 {
+	if spec.ForbiddenSigmaMod >= 2 || spec.Mode == "odd_perfect" {
 		for i := range box {
 			if checkLeafX(spec, box, i) {
 				return &TreeNode{Kind: "X", Slot: i}
 			}
 		}
 	}
+	if slot, r, ok := findForcingPrime(spec, box); ok {
+		return &TreeNode{Kind: "F", Slot: slot, Divisor: r}
+	}
+	if r, ok := findForcedMultiplicityPrime(spec, box); ok {
+		return &TreeNode{Kind: "V", Divisor: r}
+	}
+	if primes, ok := findOrderedPlacementPrimes(spec, box); ok {
+		return &TreeNode{Kind: "P", Primes: primes}
+	}
+	if i, j, ok := findSuffixGap(spec, box); ok {
+		return &TreeNode{Kind: "G", Slot: i, Divisor: uint64(j)}
+	}
 	if checkLeafU(spec, box) {
 		return &TreeNode{Kind: "U"}
 	}
 	if checkLeafL(spec, box) {
 		return &TreeNode{Kind: "L"}
+	}
+	if r, ok := findJointMultiplicityRecipient(spec, box); ok {
+		return &TreeNode{Kind: "J", Slot: r}
+	}
+	if r, hs, ok := findOrderRestrictedRecipient(spec, box); ok {
+		return &TreeNode{Kind: "O", Slot: r, Primes: hs}
+	}
+	if cut, ok := findDirectedCut(spec, box); ok {
+		return &TreeNode{Kind: "C", Primes: cut}
 	}
 	if spec.SubsetSum && hasSubset(box) {
 		return &TreeNode{Kind: "S"}
@@ -653,10 +1525,13 @@ func verifyTree(spec Spec, root *TreeNode, checkSubset func([]SlotBound) bool) (
 		index := stats.NodeCount
 
 		switch node.Kind {
-		case "L", "U", "N", "X", "S":
+		case "L", "U", "N", "X", "F", "V", "P", "G", "J", "O", "C", "S":
 			if node.Left != nil || node.Right != nil || node.Mid != 0 {
 				return fmt.Errorf("node %d: %s leaf has children or midpoint",
 					index, node.Kind)
+			}
+			if node.Kind != "P" && node.Kind != "O" && node.Kind != "C" && len(node.Primes) != 0 {
+				return fmt.Errorf("node %d: unused %s primes must be empty", index, node.Kind)
 			}
 
 			valid := false
@@ -680,6 +1555,38 @@ func verifyTree(spec Spec, root *TreeNode, checkSubset func([]SlotBound) bool) (
 					return fmt.Errorf("node %d: unused X divisor must be zero", index)
 				}
 				valid = checkLeafX(spec, box, node.Slot)
+			case "F":
+				valid = checkLeafF(spec, box, node.Slot, node.Divisor)
+			case "V":
+				if node.Slot != 0 {
+					return fmt.Errorf("node %d: unused V slot must be zero", index)
+				}
+				valid = checkLeafV(spec, box, node.Divisor)
+			case "P":
+				if node.Slot != 0 || node.Divisor != 0 {
+					return fmt.Errorf("node %d: unused P fields must be zero", index)
+				}
+				valid = checkLeafP(spec, box, node.Primes)
+			case "G":
+				if node.Divisor == 0 || node.Divisor >= uint64(len(box)) {
+					return fmt.Errorf("node %d: invalid G suffix slot %d", index, node.Divisor)
+				}
+				valid = checkLeafG(spec, box, node.Slot, int(node.Divisor))
+			case "J":
+				if node.Divisor != 0 {
+					return fmt.Errorf("node %d: unused J divisor must be zero", index)
+				}
+				valid = checkLeafJ(spec, box, node.Slot)
+			case "O":
+				if node.Divisor != 0 {
+					return fmt.Errorf("node %d: unused O divisor must be zero", index)
+				}
+				valid = checkLeafO(spec, box, node.Slot, node.Primes)
+			case "C":
+				if node.Slot != 0 || node.Divisor != 0 {
+					return fmt.Errorf("node %d: unused C fields must be zero", index)
+				}
+				valid = checkLeafC(spec, box, node.Primes)
 			}
 
 			if !valid {
@@ -692,8 +1599,8 @@ func verifyTree(spec Spec, root *TreeNode, checkSubset func([]SlotBound) bool) (
 			if node.Left == nil || node.Right == nil {
 				return fmt.Errorf("node %d: %s requires two children", index, node.Kind)
 			}
-			if node.Divisor != 0 {
-				return fmt.Errorf("node %d: unused %s divisor must be zero",
+			if node.Divisor != 0 || len(node.Primes) != 0 {
+				return fmt.Errorf("node %d: unused %s divisor or primes must be empty",
 					index, node.Kind)
 			}
 			if node.Slot < 0 || node.Slot >= len(box) {

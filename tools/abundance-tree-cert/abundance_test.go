@@ -153,6 +153,15 @@ func checkLeanSource(t *testing.T, src string) {
 	}
 }
 
+func writeLeanFile(t *testing.T, name, src string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".lean")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatalf("write Lean source: %v", err)
+	}
+	return path
+}
+
 func checkLocalLean(t *testing.T, name, src string) {
 	t.Helper()
 	leancore.Verify(t, name+".lean", src)

@@ -33,13 +33,13 @@ func writeRun(out *strings.Builder, name string, box []SlotBound, i int) {
 		name, name, i, box[i].MinPrime, box[i].MaxPrime, name)
 }
 
-func writeRangeProof(out *strings.Builder, spec Spec, box []SlotBound, root *TreeNode, p *leanTreePacker, theorem string) {
+func writeRangeProof(out *strings.Builder, spec Spec, box []SlotBound, root *TreeNode, p *leanTreePacker, declaration string) {
 	out.WriteString(leanRange)
 	i := rangeSlot(box)
 	if i < 0 {
 		writeTree(out, p, "root", root)
 		writeRun(out, "root", box, 0)
-		fmt.Fprintf(out, "theorem %s : checkTree rootBox rootTree = true := runPU_sound rootOK\n", theorem)
+		fmt.Fprintf(out, "%s : checkTree rootBox rootTree = true := runPU_sound rootOK\n", declaration)
 		return
 	}
 	a, b, _ := splitPrime(spec, box, i, root.Mid) // verified root SP
@@ -53,7 +53,7 @@ func writeRangeProof(out *strings.Builder, spec Spec, box []SlotBound, root *Tre
 
 private theorem coverage : splitPrime rootBox %d %d = some (leftBox, rightBox) := by decide +kernel
 
-theorem %s : checkTree rootBox rootTree = true :=
+%s : checkTree rootBox rootTree = true :=
   ext_split coverage (runPU_sound leftOK) (runPU_sound rightOK)
-`, i, root.Mid, i, root.Mid, theorem)
+`, i, root.Mid, i, root.Mid, declaration)
 }

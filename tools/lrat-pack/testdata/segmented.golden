@@ -1,0 +1,32 @@
+def c_Kw_0 : List Nat := [
+785]
+
+def c_Kw : List Nat := c_Kw_0
+
+noncomputable def c_K : List Nat := unpack 3 c_Kw
+
+def c_B1w_0 : List Nat := [
+284707]
+
+def c_B1w : List Nat := c_B1w_0
+
+noncomputable def c_B1 : List (List Nat) := decodeF (unpack 3 c_B1w)
+
+def c_S0_0 : List Nat := [
+303138]
+
+def c_S0 : List Nat := c_S0_0
+
+theorem seg0 : ∀ a, (∀ c ∈ F, ClauseSat a c) → EntriesSat a c_B1 :=
+  checkFirst_sound F c_K 3 c_S0 c_B1 (by decide +kernel)
+
+def c_S1_0 : List Nat := [
+47236]
+
+def c_S1 : List Nat := c_S1_0
+
+theorem seg1 : ∀ a, EntriesSat a c_B1 → False :=
+  checkLast_sound c_B1 3 c_S1 (by decide +kernel)
+
+theorem unsat : ¬ FormulaSat F := fun ⟨a, ha⟩ =>
+  seg1 a (seg0 a ha)

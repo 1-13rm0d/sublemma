@@ -28,22 +28,24 @@ without enumerating every prime or exponent.
 | Mode | Purpose |
 | --- | --- |
 | `quasi_perfect` | Exclude candidates satisfying `sigma(n) = 2n + 1`, using the odd, even-exponent search lane. |
+| `odd_perfect` | Exclude odd perfect number candidates (`sigma(n) = 2n`, `n = q^a m^2`) with an explicit `euler_slot` (`p, e == 1 mod 4`), even non-Euler exponents, built-in `4 ∤ sigma(p^e)` pruning, cyclotomic prime-forcing (`F` leaves), forced prime-multiplicity vs. eligible exponent-cap pruning (`V` leaves), two-index large prime-suffix gap exclusion (`G` leaves), and joint incoming prime-multiplicity upper-bound exclusion (`J` leaves). |
+| `unitary_perfect` | Exclude candidates satisfying `sigma*(n) = 2n` using the unitary divisor sum (Erdős 1052, including `G` suffix-gap leaves). |
 | `odd_weird` | Exclude primitive odd weird-number candidates by ruling out abundance (`U`), finding an abundant proper divisor (`L`), or exhibiting a subset of proper divisors summing to the candidate (`S`, opt-in). |
 | `ratio_window` | Exclude candidates whose abundance ratio lies in a specified rational window. |
 
 An exclusion applies only to the supplied bounds and assumptions.
 In particular, an optional modular restriction must be justified for the
-problem under study.
+mathematical problem being investigated.
 
 An inconclusive search does not establish that a candidate has the
 desired number-theoretic property.
 
 ## Quick start
 
-Run these commands from `tools/`.
+Run these commands from the repository root.
 
 ```sh
-go build -o ../build/abundance-tree-cert ./abundance-tree-cert
+go build -o abundance-tree-cert ./tools/abundance-tree-cert
 ```
 
 Create `spec.json`:
@@ -81,13 +83,13 @@ Create `spec.json`:
 Search and print a JSON report:
 
 ```sh
-../build/abundance-tree-cert -spec spec.json
+./abundance-tree-cert -spec spec.json
 ```
 
 Emit a standalone Lean certificate and print a Markdown report:
 
 ```sh
-../build/abundance-tree-cert \
+./abundance-tree-cert \
   -spec spec.json \
   -format markdown \
   -emit Certificate.lean
@@ -96,7 +98,7 @@ Emit a standalone Lean certificate and print a Markdown report:
 Read a specification from stdin and emit an OMA certificate:
 
 ```sh
-../build/abundance-tree-cert \
+./abundance-tree-cert \
   -spec - \
   -wrapper oma \
   -emit CertificateOMA.lean < spec.json
@@ -112,10 +114,12 @@ input size is 4,194,304 bytes.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `mode` | string | Required: `quasi_perfect`, `odd_weird`, or `ratio_window`. |
-| `slots` | array | Required ordered list of 2–8 prime-factor slots. |
-| `odd_only` | boolean | Restrict the search to odd primes; required for `quasi_perfect` and `odd_weird`. |
-| `even_exps` | boolean | Restrict exponents to even values; required for `quasi_perfect`. |
+| `mode` | string | One of `odd_perfect`, `quasi_perfect`, `unitary_perfect`, `odd_weird`, or `ratio_window` is required. |
+| `slots` | array | Required ordered list of 2–16 prime-factor slots. |
+| `odd_only` | boolean | Restrict the search to odd primes; required for `odd_perfect`, `quasi_perfect`, and `odd_weird`. |
+| `even_exps` | boolean | Restrict exponents to even values; required for `quasi_perfect`, rejected for `odd_perfect`. |
+| `euler_slot` | integer | Required zero-based index (`0..len(slots)-1`) of the Euler prime slot (`p, e == 1 mod 4`) in `odd_perfect` mode; rejected in other modes. |
+| `forbidden_sigma_mods` | array | Optional list of up to 8 distinct moduli in `2..1,000,000,000` for `odd_perfect` mode (which also always enforces `4 ∤ sigma(p^e)`). |
 | `subset_sum` | boolean | Enable guarded subset-sum certificates for `odd_weird` only. Defaults to false. |
 | `range_split` | boolean | Check the two halves of the first varying prime range separately in Lean. Defaults to false. |
 | `forbidden_sigma_mod` | integer | Optional forbidden divisor of the divisor sum; `0` disables the modular exclusion. |
@@ -160,6 +164,44 @@ slots first for fixed-factor products. Its `product_sort` lemma proves that
 this permutation preserves the product of any slot function, including
 prime powers and their divisor sums. Propagation, split indices and leaf
 witness indices always use the original order.
+
+### Unitary perfect numbers
+
+For a prime power, the unitary divisors are `1` and `p^e`. Thus
+`sigma*(p^e) = p^e + 1` and `sigma*(n)/n = product(1 + 1/p_i^e_i)`.
+Each factor decreases strictly as either the prime or the exponent grows.
+After propagation, the upper factor uses `(min_prime, min_exp)`, even for
+an unbounded slot. The lower factor uses `(max_prime, max_exp)` when both
+are finite and is `1` when either is unbounded.
+
+An upper product **strictly below 2** closes a `U` leaf. A lower product
+**strictly above 2** closes an `L` leaf. Equality remains possible.
+For example, this box describes `2^e * 3 * 7` for every positive `e`.
+
+```json
+{
+  "mode": "unitary_perfect",
+  "slots": [
+    {"min_prime": 2, "max_prime": 2, "min_exp": 1},
+    {"min_prime": 3, "max_prime": 3, "min_exp": 1, "max_exp": 1},
+    {"min_prime": 7, "max_prime": 7, "min_exp": 1, "max_exp": 1}
+  ],
+  "max_nodes": 3
+}
+```
+
+Search splits the exponent at `1`. The first branch has ratio `16/7`
+and closes with `L`. For `e >= 2` the upper bound is `40/21`, so `U`
+closes the remaining branch. Replacing 7 with 5 would admit 60 at
+`e = 2`, making the search inconclusive with a sufficient budget.
+
+`odd_only`, `even_exps`, and `range_split` are optional. Omit all
+`target_*` fields and `subset_sum`, even when zero or false. Composite
+witnesses (`N`) work as usual. Set `forbidden_sigma_mod` only when the
+problem rules out divisibility by that modulus. An `X` leaf checks the
+fixed factor `p^e + 1` for divisibility. For example, at `2^2` modulus 5
+works and modulus 7 fails. Omit the modulus or use 0 for unrestricted
+unitary perfection.
 
 ### Guarded subset sums
 
@@ -267,9 +309,13 @@ Leaf kinds include:
 | Kind | Closure |
 | --- | --- |
 | `U` | An upper abundance bound excludes the box. |
-| `L` | A lower abundance bound excludes the box (`quasi_perfect`/`ratio_window`), or a fixed proper non-empty subset of slots has `sigma(d)/d >= 2` (`odd_weird`, proving an abundant proper divisor). |
+| `L` | A lower abundance bound excludes the box (`quasi_perfect`/`unitary_perfect`/`ratio_window`), or a fixed proper non-empty subset of slots has `sigma(d)/d >= 2` (`odd_weird`, proving an abundant proper divisor). |
 | `N` | A fixed candidate prime has a proper nontrivial divisor. |
 | `X` | A fixed prime power satisfies the forbidden divisor-sum congruence. |
+| `J` | (`odd_perfect` only) Joint incoming prime multiplicity bound at recipient `slot` (`Q = min_prime >= 3`, all other slots bounded above by `P_i, E_i`, discounting `m - 1` per `(e, b_i)` group of `m` sources with fixed even exponent `e >= 4` and positive cap `b_i = max { b >= 0 : Q^b <= sigma(P_i^{E_i}) }` where `sigma(P_i^{E_i}) = 1 + P_i + ... + P_i^{E_i}`, yielding `sum b_i - sum(m - 1) < min_exp`; unused `divisor`/`mid` must be `0`; Lean exports checker acceptance). |
+| `P` | (`odd_perfect` only) Ordered placement exclusion for a strictly increasing list of distinct forced odd primes `primes` (length `1..len(box)+1`), each with positive total valuation demand across fixed positive slots: rejects when the forward greedy cursor cannot place them into strictly increasing compatible slots respecting prime intervals, Euler eligibility, and finite exponent caps (`0` = unbounded); unused `slot`/`divisor`/`mid` must be `0`; Lean exports checker acceptance. |
+| `O` | (`odd_perfect` only) Order-restricted joint incoming prime multiplicity bound at a variable recipient `slot` (`3 <= Q <= q <= R`, `min_exp >= 1`, all other slots finitely bounded above by `P_i, E_i`) using a strictly increasing list `primes` of `1..8` distinct odd primes `< Q`: for every subset `S` of `primes` where `[Q, R]` contains an integer `1 mod (2 * prod S)`, drops fixed positive even-exponent sources whose `e + 1` factors entirely over `primes` with no factor in `S`, recomputes `J`'s discounted cap, and rejects if the maximum over retained subsets is `< min_exp`; unused `divisor`/`mid` must be `0`; Lean exports checker acceptance. |
+| `C` | (`odd_perfect` only) Directed divisor-sum cut exclusion using a nonempty proper strictly increasing list of zero-based slot indices in `primes`: excludes an outside-to-inside edge `i -> j` iff either finite source upper bounds satisfy `sigma(P_i, E_i) < L_j`, or the source has a fixed positive even exponent `e` and finite target interval `[L_j, H_j]` where no odd prime factor `l \| (e + 1)` satisfies `l in [L_j, H_j]` or `floor((H_j - 1) / (2l)) > floor((L_j - 2) / (2l))`; unused `slot`/`divisor`/`mid` must be `0`; Lean exports checker acceptance. |
 | `S` | A fixed odd candidate is a sum of distinct proper divisors. Supply only `{"kind":"S"}` and enable `subset_sum`. The verifier reconstructs the witness. |
 
 For example, this pre-built certificate excludes an odd-weird search box
@@ -381,7 +427,14 @@ with `decide +kernel`. The generated certificates do not rely on Mathlib,
 `native_decide`, `sorry`, custom axioms, or custom `set_option` directives.
 The hot loops use Boolean branches, `Nat.ble`, `Nat.blt`, `Nat.beq` and
 `Nat.gcd` for divisibility. Soundness lemmas convert successful comparisons
-to propositions. The exported theorem asserts acceptance by `checkTree`.
+to propositions. The ordinary modes export acceptance by `checkTree`.
+
+For `unitary_perfect`, Lean also proves strict factor monotonicity,
+product bounds by cross multiplication, propagation and split coverage,
+and soundness of all four leaf kinds. The exported theorem rules out
+`product(p_i^e_i + 1) = 2 * product(p_i^e_i)` for every ordered list of
+prime powers in the original input box satisfying the selected parity
+and modular restrictions. It assumes the prime-power representation.
 
 Large certificate trees can be packed into private subtree definitions
 to reduce the size of individual expressions. The default subtree packing
@@ -400,24 +453,27 @@ certificate.
 
 ## Tests
 
-Run these commands from `tools/`.
+From the repository root:
 
 ```sh
-go test ./abundance-tree-cert
+go test ./tools/abundance-tree-cert
 ```
 
 For verbose, uncached execution:
 
 ```sh
-go test -count=1 -v ./abundance-tree-cert
+go test -count=1 -v ./tools/abundance-tree-cert
 ```
 
 The suite exercises three-, four-, and bounded five-prime quasi-perfect
-searches, odd-weird exclusions, ratio-window closures, certificate
+searches, unitary perfect controls (6, 60, 90, 87360), odd-weird
+exclusions, ratio-window closures, certificate
 tampering, resource limits, strict input validation, CLI reporting,
 atomic publication, and subtree packing.
 
-When Lean is available, the suite also elaborates and kernel-checks the generated certificates.
+When `lean` is available on `PATH`, the
+suite also elaborates and kernel-checks generated Lean certificates.
+Otherwise, only the local Lean-check subtests are skipped.
 
 ### Local Lean 4.33.1 measurements
 
@@ -443,4 +499,4 @@ For each emitted standalone file, the measurement command was equivalent to
 The exported theorem used no axioms with splitting off and only `propext`
 with it on. The product and subset lemmas used only `propext` and
 `Quot.sound`. These small checks show overhead for the extra declarations.
-They do not measure the peak memory benefit on larger inputs.
+They do not measure the peak memory benefit on large campaign inputs.

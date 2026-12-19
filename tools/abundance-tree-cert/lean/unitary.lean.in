@@ -1,0 +1,44 @@
+private def sigmaPP (p e : Nat) : Nat := p ^ e + 1
+
+private def factor (p e : Nat) := (sigmaPP p e, p ^ e)
+
+private def lower (s : Slot) : Prod Nat Nat :=
+  bif Nat.beq s.q 0 || Nat.beq s.eMax 0 then (1, 1) else factor s.q s.eMax
+
+private def lowerBound : List Slot -> Prod Nat Nat
+  | [] => (1, 1)
+  | s :: ss => mulPair (lower s) (lowerBound ss)
+
+private def upperBound : List Slot -> Prod Nat Nat
+  | [] => (1, 1)
+  | s :: ss => mulPair (factor s.p s.eMin) (upperBound ss)
+
+private def checkLeafU (box : List Slot) : Bool :=
+  let b := upperBound box
+  Nat.blt b.1 (2 * b.2)
+
+private def checkLeafL (box : List Slot) : Bool :=
+  let b := lowerBound box
+  Nat.blt (2 * b.2) b.1
+
+private def checkLeafS (_ : List Slot) (_ : List Nat) : Bool := false
+
+-- Tighten lower endpoints on descent and upper endpoints on return.
+private def ceilingOf : List Slot -> Nat
+  | [] => 0
+  | s :: _ => s.q - primeStep
+
+private def cap (q next : Nat) : Nat :=
+  if q = 0 then next else if next = 0 then q else min q next
+
+private def tighten (lo : Nat) : List Slot -> List Slot
+  | [] => []
+  | s :: ss =>
+    let p := roundLower (max lo s.p)
+    let tail := tighten (p + primeStep) ss
+    {s with p := p, q := roundUpper (cap s.q (ceilingOf tail))} :: tail
+
+private def propagateBox (box : List Slot) : Option (List Slot) :=
+  let ss := tighten 0 box
+  bif ss.all (fun s => Nat.ble 2 s.p && Nat.ble s.p primeCap &&
+      (Nat.beq s.q 0 || Nat.ble s.p s.q)) then some ss else none

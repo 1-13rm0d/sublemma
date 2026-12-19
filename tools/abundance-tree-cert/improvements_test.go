@@ -225,7 +225,7 @@ func TestRangeSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkLeanSource(t, oma)
+	checkOMAScreen(t, writeLeanFile(t, "Heavy", oma))
 	checkLocalLean(t, "Heavy", oma)
 }
 

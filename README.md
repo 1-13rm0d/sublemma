@@ -57,15 +57,6 @@ Rust workspace.
 | **Corollary** | A result that follows quickly and directly from a theorem just proved. | `√2` is irrational (from unique prime factorization). |
 | **Conjecture** | A statement believed to be true, but not yet proved or disproved. | Goldbach's conjecture: every even integer > 2 is the sum of two primes. |
 
-## Ecosystem & Reference Repositories
-
-The following external Lean 4 repositories (by Scott Morrison / `kim-em`) are useful references for verification, minimization, and computational algebra:
-
-- [`leanprover/hex`](https://github.com/leanprover/hex) (developed in [`kim-em/hex-dev`](https://github.com/kim-em/hex-dev), Apache-2.0): verified computational algebra in Lean 4 (polynomial factoring, LLL, and related exact algorithms).
-- [`kim-em/lean-minimizer`](https://github.com/kim-em/lean-minimizer) & [`kim-em/mathlib-minimizer`](https://github.com/kim-em/mathlib-minimizer): delta-debugging Lean 4 test-case and Mathlib import minimizers (`lake exe minimize`), useful for shrinking failing proofs into minimal reproducers.
-- [`kim-em/erdos-unit-distance-comparator`](https://github.com/kim-em/erdos-unit-distance-comparator) (Apache-2.0): worked example of independent [`leanprover/comparator`](https://github.com/leanprover/comparator) verification on a disproof project.
-- [`kim-em/lean-throttle`](https://github.com/kim-em/lean-throttle) (MIT): memory- and CPU-aware wrapper that paces concurrent `lake build` invocations on shared machines.
-
 ---
 
 Sublemma is supported by [abliminal.com](https://abliminal.com).

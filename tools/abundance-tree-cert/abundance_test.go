@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -153,9 +154,35 @@ func checkLeanSource(t *testing.T, src string) {
 	}
 }
 
+func writeLeanFile(t *testing.T, name, src string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".lean")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatalf("write Lean source: %v", err)
+	}
+	return path
+}
+
 func checkLocalLean(t *testing.T, name, src string) {
 	t.Helper()
 	leancore.Verify(t, name+".lean", src)
+}
+
+func checkOMAScreen(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat("../lean-draft-screen"); err != nil {
+		t.Skip("lean-draft-screen not present in this repository")
+	}
+	screen := filepath.Join(t.TempDir(), "lean-draft-screen")
+	build := exec.Command("go", "build", "-o", screen, "../lean-draft-screen")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build lean-draft-screen: %v\n%s", err, out)
+	}
+
+	cmd := exec.Command(screen, "-oma", "-strict", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("lean-draft-screen -oma -strict: %v\n%s", err, out)
+	}
 }
 
 func TestQuasiPerfectThreePrime(t *testing.T) {
@@ -177,6 +204,12 @@ func TestQuasiPerfectThreePrime(t *testing.T) {
 			checkLeanSource(t, src)
 			if wrapper == "oma" && len(src) > maxOMALeanBytes {
 				t.Fatalf("OMA output exceeds limit: %d bytes", len(src))
+			}
+			if wrapper == "oma" {
+				path := writeLeanFile(t, "QuasiThree", src)
+				t.Run("strict_screen", func(t *testing.T) {
+					checkOMAScreen(t, path)
+				})
 			}
 			t.Run("lean", func(t *testing.T) {
 				checkLocalLean(t, "QuasiThree_"+wrapper, src)

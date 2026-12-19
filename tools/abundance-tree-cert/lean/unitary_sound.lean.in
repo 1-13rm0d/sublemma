@@ -1,0 +1,907 @@
+private structure Power where
+  p : Nat
+  e : Nat
+
+private structure Fits (s : Slot) (x : Power) : Prop where
+  base : 2 <= x.p
+  minP : 1 <= s.p
+  minE : 1 <= s.eMin
+  prime : forall d, 1 < d -> d < x.p -> Not (Dvd.dvd d x.p)
+  modular : 2 <= forbiddenMod -> Not (Dvd.dvd forbiddenMod (x.p ^ x.e + 1))
+  odd : oddOnly = true -> x.p % 2 = 1
+  even : evenExps = true -> And (x.e % 2 = 0) (s.eMin % 2 = 0)
+  pLo : s.p <= x.p
+  pHi : Or (s.q = 0) (x.p <= s.q)
+  eLo : s.eMin <= x.e
+  eHi : Or (s.eMax = 0) (x.e <= s.eMax)
+
+private def Inside (lo : Nat) : List Slot -> List Power -> Prop
+  | [], [] => True
+  | s :: ss, x :: xs =>
+    And (Fits s x) (And (lo <= x.p) (Inside (x.p + primeStep) ss xs))
+  | _, _ => False
+
+private def abundance : List Power -> Prod Nat Nat
+  | [] => (1, 1)
+  | x :: xs => mulPair (factor x.p x.e) (abundance xs)
+
+private def Below (a b : Prod Nat Nat) := a.1 * b.2 <= b.1 * a.2
+
+private theorem factor_lt {p q e f : Nat} (h : p ^ e < q ^ f) :
+    (factor q f).1 * (factor p e).2 < (factor p e).1 * (factor q f).2 := by
+  simp only [factor, sigmaPP, Nat.add_mul, Nat.one_mul, Nat.mul_comm (q ^ f) (p ^ e)]
+  exact Nat.add_lt_add_left h _
+
+private theorem prime_strict {p q e : Nat} (h : p < q) (he : e > 0) :
+    (factor q e).1 * (factor p e).2 < (factor p e).1 * (factor q e).2 :=
+  factor_lt (Nat.pow_lt_pow_left h (Nat.ne_of_gt he))
+
+private theorem exponent_strict {p e f : Nat} (hp : 1 < p) (h : e < f) :
+    (factor p f).1 * (factor p e).2 < (factor p e).1 * (factor p f).2 :=
+  factor_lt (Nat.pow_lt_pow_right hp h)
+
+private theorem factor_le {p q e f : Nat} (hp : p <= q) (hq : 0 < q) (he : e <= f) :
+    Below (factor q f) (factor p e) := by
+  simp only [Below, factor, sigmaPP, Nat.add_mul, Nat.one_mul, Nat.mul_comm (q ^ f) (p ^ e)]
+  exact Nat.add_le_add_left (Nat.le_trans (Nat.pow_le_pow_left hp e)
+    (Nat.pow_le_pow_right hq he)) _
+
+private theorem mul_below {a b c d : Prod Nat Nat} (h : Below a b) (k : Below c d) :
+    Below (mulPair a c) (mulPair b d) := by
+  unfold Below mulPair
+  dsimp
+  rw [Nat.mul_mul_mul_comm, Nat.mul_mul_mul_comm b.1]
+  exact Nat.mul_le_mul h k
+
+private theorem lower_le {s : Slot} {x : Power} (h : Fits s x) :
+    Below (lower s) (factor x.p x.e) := by
+  unfold lower
+  cases hb : (Nat.beq s.q 0 || Nat.beq s.eMax 0) with
+  | true => simp [Below, factor, sigmaPP]
+  | false =>
+    simp at hb
+    have hp := h.pHi.resolve_left (by intro hz; simp [hz] at hb)
+    have he := h.eHi.resolve_left (by intro hz; simp [hz] at hb)
+    exact factor_le hp (Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt h.base) hp) he
+
+private theorem bounds {lo : Nat} {ss : List Slot} {xs : List Power} (h : Inside lo ss xs) :
+    And (Below (lowerBound ss) (abundance xs))
+      (Below (abundance xs) (upperBound ss)) := by
+  induction ss generalizing lo xs with
+  | nil => cases xs <;> simp_all [Inside, lowerBound, upperBound, abundance, Below]
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      have t := ih h.2.2
+      exact And.intro (mul_below (lower_le h.1) t.1)
+        (mul_below (factor_le h.1.pLo (Nat.lt_of_succ_lt h.1.base) h.1.eLo) t.2)
+
+private theorem abundance_pos {lo : Nat} {ss : List Slot} {xs : List Power}
+    (h : Inside lo ss xs) : 0 < (abundance xs).2 := by
+  induction ss generalizing lo xs with
+  | nil => cases xs <;> simp_all [Inside, abundance]
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      exact Nat.mul_pos (Nat.pow_pos (Nat.lt_of_succ_lt h.1.base)) (ih h.2.2)
+
+private theorem ceiling_ok {lo : Nat} {ss : List Slot} {xs : List Power}
+    (h : Inside (lo + primeStep) ss xs) :
+    Or (ceilingOf ss = 0) (lo <= ceilingOf ss) := by
+  cases ss with
+  | nil => exact Or.inl rfl
+  | cons s ss =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      have := h.1.pHi
+      simp only [ceilingOf]
+      omega
+
+private theorem round_lo {a p : Nat} (h : a <= p) (ho : oddOnly = true -> p % 2 = 1) :
+    roundLower a <= p := by
+  unfold roundLower
+  cases hodd : oddOnly <;> simp [hodd] at ho |-
+  all_goals first | omega | split <;> omega
+
+private theorem round_hi {a b p : Nat} (ha : Or (a = 0) (p <= a))
+    (hb : Or (b = 0) (p <= b)) (ho : oddOnly = true -> p % 2 = 1) :
+    Or (roundUpper (cap a b) = 0) (p <= roundUpper (cap a b)) := by
+  have hc : Or (cap a b = 0) (p <= cap a b) := by
+    unfold cap
+    repeat' first | omega | split
+  generalize cap a b = q at hc |-
+  unfold roundUpper
+  cases hodd : oddOnly <;> simp [hodd] at ho |-
+  all_goals first | omega | split <;> omega
+
+private theorem tighten_sound {a lo : Nat} {ss : List Slot} {xs : List Power}
+    (ha : a <= lo) (h : Inside lo ss xs) : Inside lo (tighten a ss) xs := by
+  induction ss generalizing a lo xs with
+  | nil => exact h
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      have hp := round_lo (Nat.max_le.mpr (And.intro (Nat.le_trans ha h.2.1) h.1.pLo)) h.1.odd
+      have tail := ih (Nat.add_le_add_right hp primeStep) h.2.2
+      have hq := round_hi h.1.pHi (ceiling_ok tail) h.1.odd
+      have hpos : 1 <= roundLower (max a s.p) := by
+        have := h.1.minP
+        unfold roundLower
+        cases (oddOnly && Nat.beq (max a s.p % 2) 0) <;> simp <;> omega
+      exact And.intro { h.1 with minP := hpos, pLo := hp, pHi := hq } (And.intro h.2.1 tail)
+
+private theorem update_cover (l r : Slot -> Slot)
+    (cover : forall s x, Fits s x -> Or (Fits (l s) x) (Fits (r s) x))
+    (i : Nat) {lo : Nat} {ss : List Slot} {xs : List Power} (h : Inside lo ss xs) :
+    Or (Inside lo (updateSlot ss i l) xs) (Inside lo (updateSlot ss i r) xs) := by
+  induction ss generalizing i lo xs with
+  | nil => exact Or.inl h
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      cases i with
+      | zero =>
+        exact (cover s x h.1).imp (fun a => And.intro a h.2) (fun b => And.intro b h.2)
+      | succ i =>
+        exact (ih i h.2.2).imp
+          (fun a => And.intro h.1 (And.intro h.2.1 a))
+          (fun b => And.intro h.1 (And.intro h.2.1 b))
+
+private theorem prime_cover (mid i : Nat) {ss : List Slot} {xs : List Power}
+    (h : Inside 0 ss xs) :
+    Or (Inside 0 (tighten 0 (updateSlot ss i (fun s => {s with q := mid}))) xs)
+       (Inside 0 (tighten 0 (updateSlot ss i (fun s => {s with p := mid + 1}))) xs) := by
+  apply Or.imp (tighten_sound (Nat.le_refl 0)) (tighten_sound (Nat.le_refl 0))
+  refine update_cover _ _ ?_ i h
+  intro s x hx
+  by_cases hle : x.p <= mid
+  next => exact Or.inl { hx with pHi := Or.inr hle }
+  next => exact Or.inr { hx with minP := Nat.succ_pos mid, pLo := Nat.lt_of_not_le hle }
+
+private theorem exponent_cover (i : Nat) {ss : List Slot} {xs : List Power}
+    (h : Inside 0 ss xs) :
+    Or (Inside 0 (updateSlot ss i (fun s => {s with eMax := s.eMin})) xs)
+       (Inside 0 (updateSlot ss i (fun s => {s with eMin := s.eMin + expStep})) xs) := by
+  refine update_cover _ _ ?_ i h
+  intro s x hx
+  by_cases hle : x.e <= s.eMin
+  next => exact Or.inl { hx with eHi := Or.inr hle }
+  next =>
+    have he := hx.even
+    refine Or.inr { hx with minE := Nat.le_trans hx.minE (Nat.le_add_right _ _), eLo := ?_, even := ?_ }
+    all_goals
+      simp only [expStep]
+      cases hE : evenExps <;> simp [hE] at he |- <;> omega
+
+private theorem at_slot {lo i : Nat} {ss : List Slot} {xs : List Power} {s : Slot}
+    (h : Inside lo ss xs) (hs : getSlot ss i = some s) : Exists (Fits s) := by
+  induction ss generalizing i lo xs with
+  | nil => simp [getSlot] at hs
+  | cons a ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [Inside] at h
+      cases i with
+      | zero =>
+        simp [getSlot] at hs
+        subst a
+        exact Exists.intro x h.1
+      | succ i => exact ih h.2.2 hs
+
+-- At the selected slot the checker uses the exponent read by getSlot.
+private theorem next_exp {ss : List Slot} {i : Nat} {s : Slot}
+    (h : getSlot ss i = some s) :
+    updateSlot ss i (fun a => {a with eMin := s.eMin + expStep}) =
+    updateSlot ss i (fun a => {a with eMin := a.eMin + expStep}) := by
+  induction ss generalizing i with
+  | nil => simp [getSlot] at h
+  | cons a ss ih =>
+    cases i with
+    | zero => simp [getSlot] at h; subst s; rfl
+    | succ i => exact congrArg (List.cons a) (ih h)
+
+private theorem fixed_value {a b y : Nat} (ha : 1 <= a) (hl : a <= y)
+    (hu : Or (b = 0) (y <= b)) (hf : a = b) : y = a := by omega
+
+private theorem mulCap_le {a b limit : Nat} (h : mulCap a b limit <= limit) :
+    And (a * b <= limit) (mulCap a b limit = a * b) := by
+  cases hc : Nat.blt limit (a * b) with
+  | true =>
+    simp only [mulCap, hc, Bool.cond_true] at h
+    omega
+  | false =>
+    have hle : a * b <= limit := Nat.le_of_not_lt (fun ht => by simp [Nat.blt_eq.mpr ht] at hc)
+    simp only [mulCap, hc, Bool.cond_false]
+    exact And.intro hle trivial
+
+private theorem powCap_pos (base e limit acc : Nat) (ha : 0 < acc) (hb : 0 < base) :
+    0 < powCap base e limit acc := by
+  induction e generalizing acc with
+  | zero => simp [powCap]; exact ha
+  | succ e ih =>
+    unfold powCap
+    cases hc : Nat.blt limit acc with
+    | true => simp
+    | false =>
+      simp
+      apply ih
+      unfold mulCap
+      cases hm : Nat.blt limit (acc * base) with
+      | true => simp
+      | false => simp; exact Nat.mul_pos ha hb
+
+private theorem powCap_le (base e limit acc : Nat) (hb : 0 < base) (h : powCap base e limit acc <= limit) :
+    And (acc * base ^ e <= limit) (powCap base e limit acc = acc * base ^ e) := by
+  induction e generalizing acc with
+  | zero => simp [powCap] at h; rw [Nat.pow_zero, Nat.mul_one]; exact And.intro h rfl
+  | succ e ih =>
+    unfold powCap at h
+    cases hc : Nat.blt limit acc with
+    | true => simp [hc] at h; omega
+    | false =>
+      simp [hc] at h
+      have r1 := ih (mulCap acc base limit) h
+      have hpe : 0 < base ^ e := Nat.pow_pos hb
+      have h1 : mulCap acc base limit * 1 <= mulCap acc base limit * (base ^ e) :=
+        Nat.mul_le_mul_left _ hpe
+      rw [Nat.mul_one] at h1
+      have r2 := mulCap_le (Nat.le_trans h1 r1.1)
+      have r1' : (acc * base) * base ^ e <= limit /\ powCap base e limit (acc * base) = (acc * base) * base ^ e := by
+        simpa [r2.2] using r1
+      exact And.intro (by
+        calc acc * base ^ (e + 1)
+            = acc * (base ^ e * base) := by rw [Nat.pow_succ]
+          _ = (acc * base) * base ^ e := by ac_rfl
+          _ <= limit := r1'.1) (by
+        unfold powCap
+        simp [hc, r2.2, r1'.2, Nat.pow_succ]
+        ac_rfl)
+
+private def gPrefix : Nat -> Nat -> List Power -> Prod Nat Nat
+  | _, _, [] => (1, 1)
+  | i, idx, x :: xs =>
+    let rest := gPrefix i (idx + 1) xs
+    if idx == i then rest else mulPair (x.p ^ x.e + 1, x.p ^ x.e) rest
+
+private def gSuffix : Nat -> List Power -> Prod Nat Nat
+  | 0, xs => abundance xs
+  | _ + 1, [] => (1, 1)
+  | j + 1, _ :: xs => gSuffix j xs
+
+private theorem abundance_pos_pair {xs : List Power} (hp : forall x, List.Mem x xs -> 2 <= x.p) :
+    And (0 < (abundance xs).1) (0 < (abundance xs).2) := by
+  induction xs with
+  | nil => simp [abundance]
+  | cons x xs ih =>
+    have hx := hp x (List.Mem.head _)
+    have hxs := ih (fun y hy => hp y (List.Mem.tail _ hy))
+    have hpe : 0 < x.p ^ x.e := Nat.pow_pos (by omega)
+    simp only [abundance, factor, sigmaPP, mulPair]
+    exact And.intro (Nat.mul_pos (Nat.succ_pos _) hxs.1) (Nat.mul_pos hpe hxs.2)
+
+private theorem gPrefix_pos (i idx : Nat) (xs : List Power) (hp : forall x, List.Mem x xs -> 2 <= x.p) :
+    And (0 < (gPrefix i idx xs).1) (0 < (gPrefix i idx xs).2) := by
+  induction xs generalizing idx with
+  | nil => simp [gPrefix]
+  | cons x xs ih =>
+    have hx := hp x (List.Mem.head _)
+    have hxs := ih (idx + 1) (fun y hy => hp y (List.Mem.tail _ hy))
+    simp only [gPrefix]
+    split
+    next => exact hxs
+    next =>
+      have hpe : 0 < x.p ^ x.e := Nat.pow_pos (by omega)
+      exact And.intro (Nat.mul_pos (by omega) hxs.1) (Nat.mul_pos hpe hxs.2)
+
+private theorem gSuffix_pos (j : Nat) (xs : List Power) (hp : forall x, List.Mem x xs -> 2 <= x.p) :
+    And (0 < (gSuffix j xs).1) (0 < (gSuffix j xs).2) := by
+  induction xs generalizing j with
+  | nil => cases j <;> simp [gSuffix, abundance]
+  | cons x xs ih =>
+    cases j with
+    | zero => exact abundance_pos_pair hp
+    | succ j => exact ih j (fun y hy => hp y (List.Mem.tail _ hy))
+
+private theorem inside_fits_mem {lo : Nat} {ss : List Slot} {xs : List Power}
+    (h : Inside lo ss xs) : forall x, List.Mem x xs -> 2 <= x.p := by
+  induction ss generalizing lo xs with
+  | nil => cases xs with
+    | nil => intro _ hmem; cases hmem
+    | cons => simp_all [Inside]
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      intro y hy
+      cases hy with
+      | head => exact h.1.base
+      | tail _ hmem => exact ih h.2.2 y hmem
+
+private theorem coprime_of_lt_prime {a q : Nat} (ha : 0 < a) (hlt : a < q)
+    (hq : forall d, 1 < d -> d < q -> Not (Dvd.dvd d q)) : Nat.Coprime a q := by
+  unfold Nat.Coprime
+  have gdvd : Dvd.dvd (Nat.gcd a q) q := Nat.gcd_dvd_right a q
+  have gle : Nat.gcd a q <= a := Nat.le_of_dvd ha (Nat.gcd_dvd_left a q)
+  have gpos : 0 < Nat.gcd a q := Nat.gcd_pos_of_pos_left q ha
+  by_cases h1 : Nat.gcd a q = 1
+  case pos => exact h1
+  case neg => exact False.elim (hq (Nat.gcd a q) (by omega) (Nat.lt_of_le_of_lt gle hlt) gdvd)
+
+private theorem suffix_gap_bound {m : Nat} (_hm : 0 < m) (xs : List Power)
+    (hxs : forall x, List.Mem x xs -> And (m <= x.p) (1 <= x.e)) :
+    And ((abundance xs).2 <= (abundance xs).1)
+      (m * ((abundance xs).1 - (abundance xs).2) <= xs.length * (abundance xs).1) := by
+  induction xs with
+  | nil => simp [abundance]
+  | cons x xs ih =>
+    have hx := hxs x (List.Mem.head _)
+    have hrest := ih (fun y hy => hxs y (List.Mem.tail _ hy))
+    have hd : m <= x.p ^ x.e := Nat.le_trans hx.1 (Nat.le_self_pow (by omega) x.p)
+    simp only [abundance, factor, sigmaPP, mulPair, List.length_cons]
+    have hle : (x.p ^ x.e + 1) * (abundance xs).1 >= x.p ^ x.e * (abundance xs).2 :=
+      Nat.mul_le_mul (by omega) hrest.1
+    refine And.intro hle ?_
+    have hdiff : (x.p ^ x.e + 1) * (abundance xs).1 - x.p ^ x.e * (abundance xs).2 =
+        x.p ^ x.e * ((abundance xs).1 - (abundance xs).2) + (abundance xs).1 := by
+      rw [Nat.add_mul, Nat.one_mul]
+      have hm1 : x.p ^ x.e * (abundance xs).2 <= x.p ^ x.e * (abundance xs).1 :=
+        Nat.mul_le_mul_left _ hrest.1
+      rw [Nat.mul_sub_left_distrib]
+      omega
+    rw [hdiff, Nat.mul_add]
+    have t1 : m * (x.p ^ x.e * ((abundance xs).1 - (abundance xs).2)) <=
+        xs.length * (x.p ^ x.e * (abundance xs).1) := by
+      calc m * (x.p ^ x.e * ((abundance xs).1 - (abundance xs).2))
+          = x.p ^ x.e * (m * ((abundance xs).1 - (abundance xs).2)) := by rw [Nat.mul_left_comm]
+        _ <= x.p ^ x.e * (xs.length * (abundance xs).1) := Nat.mul_le_mul_left _ hrest.2
+        _ = xs.length * (x.p ^ x.e * (abundance xs).1) := by rw [Nat.mul_left_comm]
+    have t2 : m * (abundance xs).1 <= (x.p ^ x.e + 1) * (abundance xs).1 :=
+      Nat.mul_le_mul_right _ (by omega)
+    have t1' : xs.length * (x.p ^ x.e * (abundance xs).1) <= xs.length * ((x.p ^ x.e + 1) * (abundance xs).1) :=
+      Nat.mul_le_mul_left _ (Nat.mul_le_mul_right _ (by omega))
+    calc m * (x.p ^ x.e * ((abundance xs).1 - (abundance xs).2)) + m * (abundance xs).1
+        <= xs.length * ((x.p ^ x.e + 1) * (abundance xs).1) + (x.p ^ x.e + 1) * (abundance xs).1 :=
+          Nat.add_le_add (Nat.le_trans t1 t1') t2
+      _ = (xs.length + 1) * ((x.p ^ x.e + 1) * (abundance xs).1) := by
+          rw [Nat.add_mul xs.length 1 ((x.p ^ x.e + 1) * (abundance xs).1), Nat.one_mul]
+
+private theorem g_arith_absurd {z1 z2 h u v pe s1 s2 m r B : Nat}
+    (hhu : h * u = z1) (hhv : h * v = pe) (huv : Nat.Coprime u v)
+    (hz1 : 0 < z1) (_hz2 : 0 < z2) (hpe2 : 2 <= pe) (hs2 : 0 < s2) (hs12 : s2 < s1)
+    (hzB : z2 <= B) (hm : 4 * r * B < m) (_hr : 0 < r)
+    (hcop : Nat.Coprime z1 s2) (hsuf : m * (s1 - s2) <= r * s1)
+    (heq : z1 * (pe + 1) * s1 = 2 * z2 * pe * s2) : False := by
+  have hhpos : 0 < h := by
+    cases h with
+    | zero => rw [Nat.zero_mul] at hhu; omega
+    | succ k => exact Nat.succ_pos k
+  have hupos : 0 < u := by
+    cases u with
+    | zero => rw [Nat.mul_zero] at hhu; omega
+    | succ k => exact Nat.succ_pos k
+  have hvpos : 0 < v := by
+    cases v with
+    | zero => rw [Nat.mul_zero] at hhv; omega
+    | succ k => exact Nat.succ_pos k
+  have heq1 : h * (u * (pe + 1) * s1) = h * (2 * z2 * v * s2) := by
+    calc h * (u * (pe + 1) * s1)
+        = (h * u) * (pe + 1) * s1 := by ac_rfl
+      _ = z1 * (pe + 1) * s1 := by rw [hhu]
+      _ = 2 * z2 * pe * s2 := heq
+      _ = 2 * z2 * (h * v) * s2 := by rw [hhv]
+      _ = h * (2 * z2 * v * s2) := by ac_rfl
+  have heq2 : u * (pe + 1) * s1 = 2 * z2 * v * s2 := Nat.mul_left_cancel hhpos heq1
+  have hudvd : Dvd.dvd u (2 * z2 * v * s2) :=
+    Exists.intro ((pe + 1) * s1) (by rw [<- heq2]; ac_rfl)
+  have hus2 : Nat.Coprime u s2 := by
+    have hu_dvd_z1 : Dvd.dvd u z1 := Exists.intro h (by rw [Nat.mul_comm]; exact hhu.symm)
+    exact hcop.coprime_dvd_left hu_dvd_z1
+  have hudvd2 : Dvd.dvd u (2 * z2 * v) := hus2.dvd_of_dvd_mul_right hudvd
+  have hudvd3 : Dvd.dvd u (2 * z2) := huv.dvd_of_dvd_mul_right hudvd2
+  cases hudvd3 with
+  | intro K hK =>
+    have heq3 : u * ((pe + 1) * s1) = u * (K * v * s2) := by
+      calc u * ((pe + 1) * s1)
+          = u * (pe + 1) * s1 := by ac_rfl
+        _ = 2 * z2 * v * s2 := heq2
+        _ = (u * K) * v * s2 := by rw [hK]
+        _ = u * (K * v * s2) := by ac_rfl
+    have heq4 : (pe + 1) * s1 = K * v * s2 := Nat.mul_left_cancel hupos heq3
+    have heq5 : h * (pe + 1) * s1 = K * pe * s2 := by
+      calc h * (pe + 1) * s1
+          = h * ((pe + 1) * s1) := by ac_rfl
+        _ = h * (K * v * s2) := by rw [heq4]
+        _ = K * (h * v) * s2 := by ac_rfl
+        _ = K * pe * s2 := by rw [hhv]
+    have hltL : h * (pe + 1) < K * pe := by
+      have h1 : h * (pe + 1) * s2 < h * (pe + 1) * s1 :=
+        Nat.mul_lt_mul_of_pos_left hs12 (Nat.mul_pos hhpos (Nat.succ_pos _))
+      rw [heq5] at h1
+      exact Nat.lt_of_mul_lt_mul_right h1
+    -- Express h * (pe + 1) < K * pe in terms of v (pe = h * v):
+    -- 2 * (K * pe - h * (pe + 1)) >= pe.
+    have hgap : pe <= 2 * (K * pe - h * (pe + 1)) := by
+      have hhv1 : h * (h * v + 1) < K * (h * v) := by rw [hhv]; exact hltL
+      have hlt_v : h * v + 1 < K * v := by
+        have : h * (h * v + 1) < h * (K * v) := by
+          calc h * (h * v + 1) < K * (h * v) := hhv1
+            _ = h * (K * v) := by ac_rfl
+        exact Nat.lt_of_mul_lt_mul_left this
+      have hK_gt_h : h < K := by
+        by_cases hle_kh : K <= h
+        case neg => omega
+        case pos =>
+          exfalso
+          have : K * v <= h * v := Nat.mul_le_mul_right v hle_kh
+          omega
+      have hdiff_v : v <= 2 * ((K - h) * v - 1) := by
+        cases hv1 : v with
+        | zero => omega
+        | succ v' =>
+          cases v' with
+          | zero =>
+            have hv1' : v = 1 := hv1
+            have hlt2 : h + 1 < K := by rw [hv1', Nat.mul_one, Nat.mul_one] at hlt_v; exact hlt_v
+            have hge1 : 1 <= 2 * ((K - h) * 1 - 1) := by omega
+            simpa [hv1'] using hge1
+          | succ v'' =>
+            have hkh1 : 1 <= K - h := by omega
+            have hmul1 : v'' + 2 <= (K - h) * (v'' + 1 + 1) := by
+              have := Nat.mul_le_mul_right (v'' + 1 + 1) hkh1
+              rwa [Nat.one_mul] at this
+            omega
+      have hmul_gap : h * v <= 2 * (h * ((K - h) * v - 1)) := by
+        calc h * v <= h * (2 * ((K - h) * v - 1)) := Nat.mul_le_mul_left h hdiff_v
+          _ = 2 * (h * ((K - h) * v - 1)) := by ac_rfl
+      have hrew : h * ((K - h) * v - 1) = K * pe - h * (pe + 1) := by
+        rw [Nat.mul_sub_left_distrib, Nat.mul_one, Nat.mul_sub_right_distrib, Nat.mul_sub_left_distrib]
+        have h1 : h * (K * v) = K * pe := by rw [<- hhv]; ac_rfl
+        have h2 : h * (h * v) + h = h * (pe + 1) := by rw [<- hhv, Nat.mul_add, Nat.mul_one]
+        rw [h1]
+        omega
+      rw [hhv, hrew] at hmul_gap
+      exact hmul_gap
+    have hdiff_eq : (K * pe - h * (pe + 1)) * s2 = h * (pe + 1) * (s1 - s2) := by
+      rw [Nat.mul_sub_right_distrib, Nat.mul_sub_left_distrib, heq5]
+    have hcomb : m * pe * s2 <= 2 * r * K * pe * s2 := by
+      calc m * pe * s2
+          <= m * (2 * (K * pe - h * (pe + 1))) * s2 :=
+            Nat.mul_le_mul_right s2 (Nat.mul_le_mul_left m hgap)
+        _ = 2 * (m * ((K * pe - h * (pe + 1)) * s2)) := by ac_rfl
+        _ = 2 * (h * (pe + 1) * (m * (s1 - s2))) := by
+            rw [hdiff_eq]; ac_rfl
+        _ <= 2 * (h * (pe + 1) * (r * s1)) :=
+            Nat.mul_le_mul_left 2 (Nat.mul_le_mul_left (h * (pe + 1)) hsuf)
+        _ = 2 * r * (h * (pe + 1) * s1) := by ac_rfl
+        _ = 2 * r * (K * pe * s2) := by rw [heq5]
+        _ = 2 * r * K * pe * s2 := by ac_rfl
+    have hpe_s2 : 0 < pe * s2 := Nat.mul_pos (by omega) hs2
+    have hm_le_2rK : m <= 2 * r * K := by
+      have : m * (pe * s2) <= (2 * r * K) * (pe * s2) := by
+        simpa [Nat.mul_assoc] using hcomb
+      exact Nat.le_of_mul_le_mul_right this hpe_s2
+    have hK_le_2B : K <= 2 * B := by
+      have : u * K = 2 * z2 := hK.symm
+      have h1 : 1 * K <= u * K := Nat.mul_le_mul_right K hupos
+      rw [Nat.one_mul, this] at h1
+      omega
+    have hm_le_4rB : m <= 4 * r * B := by
+      calc m <= 2 * r * K := hm_le_2rK
+        _ <= 2 * r * (2 * B) := Nat.mul_le_mul_left (2 * r) hK_le_2B
+        _ = 4 * r * B := by ac_rfl
+    omega
+
+private theorem abundance_take_drop (j : Nat) (xs : List Power) :
+    And ((abundance xs).1 = (abundance (xs.take j)).1 * (abundance (xs.drop j)).1)
+        ((abundance xs).2 = (abundance (xs.take j)).2 * (abundance (xs.drop j)).2) := by
+  induction j generalizing xs with
+  | zero => simp [abundance]
+  | succ j ih =>
+    cases xs with
+    | nil => simp [abundance]
+    | cons x xs =>
+      have h := ih xs
+      simp only [List.take_succ_cons, List.drop_succ_cons, abundance, mulPair]
+      exact And.intro (by rw [h.1, Nat.mul_assoc]) (by rw [h.2, Nat.mul_assoc])
+
+private theorem gPrefix_none (i idx : Nat) (xs : List Power) (h : i < idx) :
+    gPrefix i idx xs = abundance xs := by
+  induction xs generalizing idx with
+  | nil => simp [gPrefix, abundance]
+  | cons x xs ih =>
+    have hneq : (idx == i) = false := by
+      cases hc : (idx == i) with
+      | false => rfl
+      | true => have := Nat.eq_of_beq_eq_true hc; omega
+    simp only [gPrefix, hneq]
+    rw [ih (idx + 1) (by omega)]
+    simp [abundance, factor, sigmaPP]
+
+private theorem inside_minE {lo : Nat} {ss : List Slot} {xs : List Power}
+    (h : Inside lo ss xs) : forall x, List.Mem x xs -> 1 <= x.e := by
+  induction ss generalizing lo xs with
+  | nil => cases xs with
+    | nil => intro _ hmem; cases hmem
+    | cons => simp_all [Inside]
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      intro y hy
+      cases hy with
+      | head => exact Nat.le_trans h.1.minE h.1.eLo
+      | tail _ hmem => exact ih h.2.2 y hmem
+
+private theorem gPrefix_factor (i idx : Nat) (xs : List Power) (h : idx <= i) (hi : i < idx + xs.length) :
+    Exists (fun xi : Power =>
+      And (List.Mem xi xs)
+        (And ((abundance xs).1 = (gPrefix i idx xs).1 * (xi.p ^ xi.e + 1))
+             ((abundance xs).2 = (gPrefix i idx xs).2 * (xi.p ^ xi.e)))) := by
+  induction xs generalizing idx with
+  | nil => simp at hi; omega
+  | cons x xs ih =>
+    by_cases heq : idx == i
+    case pos =>
+      have hidx : idx = i := Nat.eq_of_beq_eq_true heq
+      have hrest : gPrefix i (idx + 1) xs = abundance xs := gPrefix_none i (idx + 1) xs (by omega)
+      refine Exists.intro x (And.intro (List.Mem.head _) ?_)
+      simp only [gPrefix, heq, abundance, factor, sigmaPP, mulPair, hrest]
+      exact And.intro (Nat.mul_comm _ _) (Nat.mul_comm _ _)
+    case neg =>
+      have hneq : (idx == i) = false := by
+        cases hc : (idx == i) with
+        | false => rfl
+        | true => exact absurd hc heq
+      have hne : Not (idx = i) := fun e => heq (by rw [e]; simp)
+      have hrec := ih (idx + 1) (by omega) (by simp at hi; omega)
+      cases hrec with
+      | intro xi hxi =>
+        refine Exists.intro xi (And.intro (List.Mem.tail _ hxi.1) ?_)
+        simp only [gPrefix, hneq, Bool.false_eq_true, ite_false, abundance, factor, sigmaPP, mulPair]
+        exact And.intro (by rw [hxi.2.1]; ac_rfl) (by rw [hxi.2.2]; ac_rfl)
+
+private theorem gPrefix_le (i j limit idx lo : Nat) (ss : List Slot) (xs : List Power)
+    (hx : Inside lo ss xs) (hj : j <= idx + xs.length)
+    (hp : boxProdBeforeExcluding i j limit idx ss = some v) (hv : v <= limit) :
+    (gPrefix i idx (xs.take (j - idx))).2 <= v := by
+  induction ss generalizing idx lo xs v with
+  | nil =>
+    cases xs with
+    | nil =>
+      simp only [boxProdBeforeExcluding] at hp
+      cases hp
+      simp [gPrefix]
+    | cons => contradiction
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      by_cases hle : j <= idx
+      case pos =>
+        have hsub : j - idx = 0 := Nat.sub_eq_zero_of_le hle
+        rw [hsub, List.take_zero]
+        simp only [gPrefix]
+        have hble : Nat.ble j idx = true := Nat.ble_eq.mpr hle
+        simp only [boxProdBeforeExcluding, hble, Bool.cond_true] at hp
+        cases hp
+        omega
+      case neg =>
+        have hgt : idx < j := Nat.lt_of_not_ge hle
+        have hble : Nat.ble j idx = false := by
+          cases hc : Nat.ble j idx with
+          | false => rfl
+          | true => have := Nat.le_of_ble_eq_true hc; omega
+        have hsub : j - idx = (j - (idx + 1)) + 1 := by omega
+        rw [hsub, List.take_succ_cons]
+        simp only [gPrefix]
+        by_cases heq : idx == i
+        case pos =>
+          have hbeq : Nat.beq idx i = true := heq
+          simp only [boxProdBeforeExcluding, hble, hbeq, Bool.cond_false, Bool.cond_true] at hp
+          simp only [heq]
+          exact ih (idx + 1) _ xs hx.2.2 (by simp at hj; omega) hp hv
+        case neg =>
+          have hbeq : Nat.beq idx i = false := by
+            cases hc : Nat.beq idx i with
+            | false => rfl
+            | true => exact absurd hc heq
+          simp only [boxProdBeforeExcluding, hble, hbeq, Bool.cond_false] at hp
+          cases hqb : (Nat.beq s.q 0) || (Nat.beq s.eMax 0) with
+          | true => simp [hqb] at hp
+          | false =>
+            simp only [hqb, Bool.cond_false] at hp
+            split at hp
+            next => contradiction
+            next rest hrest =>
+              cases hp
+              have hmul_le := mulCap_le hv
+              have hqpos : 0 < s.q := by
+                by_cases hq0 : s.q = 0
+                case pos => simp [hq0] at hqb
+                case neg => omega
+              have hx_le : x.p ^ x.e <= s.q ^ s.eMax := by
+                have hxp : x.p <= s.q := hx.1.pHi.resolve_left (by omega)
+                have hxe : x.e <= s.eMax := hx.1.eHi.resolve_left (by intro hz; simp [hz] at hqb)
+                exact Nat.le_trans (Nat.pow_le_pow_left hxp x.e) (Nat.pow_le_pow_right hqpos hxe)
+              have hrpos : 1 <= (gPrefix i (idx + 1) (xs.take (j - (idx + 1)))).2 :=
+                (gPrefix_pos i (idx + 1) _ (fun y hy => inside_fits_mem hx.2.2 y (List.mem_of_mem_take hy))).2
+              have hpow_pos : 0 < powCap s.q s.eMax limit 1 := powCap_pos s.q s.eMax limit 1 (Nat.succ_pos 0) hqpos
+              have hrest_le : rest <= limit := by
+                have h1 : 1 * rest <= powCap s.q s.eMax limit 1 * rest := Nat.mul_le_mul_right rest hpow_pos
+                rw [Nat.one_mul] at h1
+                exact Nat.le_trans h1 hmul_le.1
+              have hrec := ih (idx + 1) _ xs hx.2.2 (by simp at hj; omega) hrest hrest_le
+              have hrest_pos : 1 <= rest := Nat.le_trans hrpos hrec
+              have hpow_le : powCap s.q s.eMax limit 1 <= limit := by
+                have h1 : powCap s.q s.eMax limit 1 * 1 <= powCap s.q s.eMax limit 1 * rest :=
+                  Nat.mul_le_mul_left _ hrest_pos
+                rw [Nat.mul_one] at h1
+                exact Nat.le_trans h1 hmul_le.1
+              have hp_exact := powCap_le s.q s.eMax limit 1 hqpos hpow_le
+              rw [Nat.one_mul] at hp_exact
+              have hneq_i : (idx == i) = false := hbeq
+              simp only [hneq_i, Bool.false_eq_true, ite_false]
+              rw [hmul_le.2, hp_exact.2]
+              exact Nat.mul_le_mul hx_le hrec
+
+private theorem inside_drop_mem {lo j : Nat} {box : List Slot} {xs : List Power} {sj : Slot}
+    (hx : Inside lo box xs) (hsj : getSlot box j = some sj) (hj : j < xs.length) :
+    forall y, List.Mem y (xs.drop j) -> And (sj.p <= y.p) (And (1 <= y.e) (forall d, 1 < d -> d < y.p -> Not (Dvd.dvd d y.p))) := by
+  induction box generalizing j lo xs with
+  | nil => cases xs <;> simp_all [getSlot]
+  | cons s ss ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      cases j with
+      | zero =>
+        simp only [getSlot] at hsj
+        cases hsj
+        intro y hy
+        simp only [List.drop_zero] at hy
+        suffices forall lo' ss' xs', Inside lo' ss' xs' -> sj.p <= lo' ->
+            forall y', List.Mem y' xs' -> And (sj.p <= y'.p) (And (1 <= y'.e) (forall d, 1 < d -> d < y'.p -> Not (Dvd.dvd d y'.p))) by
+          cases hy with
+          | head => exact And.intro hx.1.pLo (And.intro (Nat.le_trans hx.1.minE hx.1.eLo) hx.1.prime)
+          | tail _ hym => exact this (x.p + primeStep) ss xs hx.2.2 (by have := hx.1.pLo; omega) y hym
+        intro lo' ss' xs' h' hlo' y' hy'
+        induction ss' generalizing lo' xs' y' with
+        | nil => cases xs' with
+          | nil => cases hy'
+          | cons => simp_all [Inside]
+        | cons a as iha =>
+          cases xs' with
+          | nil => contradiction
+          | cons b bs =>
+            cases hy' with
+            | head => exact And.intro (Nat.le_trans hlo' h'.2.1) (And.intro (Nat.le_trans h'.1.minE h'.1.eLo) h'.1.prime)
+            | tail _ hy'' => exact iha (b.p + primeStep) bs h'.2.2 (by have := h'.2.1; omega) y' hy''
+      | succ j' =>
+        simp only [getSlot] at hsj
+        exact ih (j := j') (lo := x.p + primeStep) (xs := xs) hx.2.2 hsj (by simp at hj; exact hj)
+
+private theorem g_slot_absurd {lo : Nat} {box : List Slot} {xs : List Power} {i j prodB : Nat} {sj : Slot}
+    (hx : Inside lo box xs) (hsj : getSlot box j = some sj) (hij : i < j) (hjlen : j < box.length)
+    (hprod : boxProdBeforeExcluding i j ((sj.p - 1) / (4 * (box.length - j))) 0 box = some prodB)
+    (hble : prodB <= (sj.p - 1) / (4 * (box.length - j)))
+    (hmul : 4 * (box.length - j) * prodB < sj.p)
+    (he : (abundance xs).1 = 2 * (abundance xs).2) : False := by
+  have hlen_eq : xs.length = box.length := by
+    clear hmul hble hprod hsj hij hjlen he
+    induction box generalizing xs lo with
+    | nil => cases xs <;> simp_all [Inside]
+    | cons _ _ ih =>
+      cases xs with
+      | nil => contradiction
+      | cons _ _ => exact congrArg Nat.succ (ih hx.2.2)
+  have hjxs : j < xs.length := by omega
+  have htd := abundance_take_drop j xs
+  have htlen : (xs.take j).length = j := List.length_take_of_le (by omega)
+  have hpf := gPrefix_factor i 0 (xs.take j) (Nat.zero_le i) (by rw [htlen, Nat.zero_add]; exact hij)
+  cases hpf with
+  | intro xi hxi =>
+    have hz_le := gPrefix_le i j ((sj.p - 1) / (4 * (box.length - j))) 0 lo box xs hx (by omega) hprod hble
+    rw [Nat.sub_zero] at hz_le
+    have hmem := inside_fits_mem hx
+    have hzp := gPrefix_pos i 0 (xs.take j) (fun y hy => hmem y (List.mem_of_mem_take hy))
+    have hxi_base : 2 <= xi.p := hmem xi (List.mem_of_mem_take hxi.1)
+    -- Suffix facts from Inside lo box xs:
+    have hsuf_mem := inside_drop_mem hx hsj hjxs
+    have hmpos : 0 < sj.p := by
+      cases (at_slot hx hsj) with
+      | intro xj hxj => exact hxj.minP
+    have hsuf_gb := suffix_gap_bound hmpos (xs.drop j) (fun y hy =>
+      let p := hsuf_mem y hy
+      And.intro p.1 p.2.1)
+    have hdlen : (xs.drop j).length = box.length - j := by rw [List.length_drop, hlen_eq]
+    rw [hdlen] at hsuf_gb
+    have hsp := abundance_pos_pair (fun y hy => hmem y (List.mem_of_mem_drop hy)) (xs := xs.drop j)
+    -- Strict suffix inequality s2 < s1 since drop j xs is nonempty
+    have hs12 : (abundance (xs.drop j)).2 < (abundance (xs.drop j)).1 := by
+      cases hdrop : xs.drop j with
+      | nil =>
+        have : (xs.drop j).length = 0 := by rw [hdrop]; rfl
+        rw [hdlen] at this
+        omega
+      | cons y ys =>
+        have hy := hsuf_mem y (by rw [hdrop]; exact List.Mem.head _)
+        have hys := suffix_gap_bound hmpos ys (fun w hw =>
+          let p := hsuf_mem w (by rw [hdrop]; exact List.Mem.tail _ hw)
+          And.intro p.1 p.2.1)
+        have hyp : 0 < (abundance ys).1 := (abundance_pos_pair (fun w hw => hmem w (List.mem_of_mem_drop (by rw [hdrop]; exact List.Mem.tail _ hw)))).1
+        simp only [abundance, factor, sigmaPP, mulPair]
+        have h1 : y.p ^ y.e * (abundance ys).2 <= y.p ^ y.e * (abundance ys).1 := Nat.mul_le_mul_left _ hys.1
+        rw [Nat.add_mul, Nat.one_mul]
+        omega
+    -- z1 < 2 * z2 <= 2 * prodB < sj.p
+    have hz1_lt : (gPrefix i 0 (xs.take j)).1 < sj.p := by
+      have heq_main : (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e + 1) * (abundance (xs.drop j)).1 =
+          2 * (gPrefix i 0 (xs.take j)).2 * (xi.p ^ xi.e) * (abundance (xs.drop j)).2 := by
+        rw [htd.1, htd.2, hxi.2.1, hxi.2.2] at he
+        simpa [Nat.mul_assoc] using he
+      have hpe_pos : 0 < xi.p ^ xi.e := Nat.pow_pos (by omega)
+      have hlt_a : (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e) * (abundance (xs.drop j)).2 <
+          (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e + 1) * (abundance (xs.drop j)).1 := by
+        have hstep1 : (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e) * (abundance (xs.drop j)).2 <=
+            (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e) * (abundance (xs.drop j)).1 :=
+          Nat.mul_le_mul_left _ (Nat.le_of_lt hs12)
+        have hstep2 : (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e) * (abundance (xs.drop j)).1 <
+            (gPrefix i 0 (xs.take j)).1 * (xi.p ^ xi.e + 1) * (abundance (xs.drop j)).1 := by
+          apply Nat.mul_lt_mul_of_pos_right _ hsp.1
+          exact Nat.mul_lt_mul_of_pos_left (Nat.lt_succ_self _) hzp.1
+        exact Nat.lt_of_le_of_lt hstep1 hstep2
+      rw [heq_main] at hlt_a
+      have hlt_z : (gPrefix i 0 (xs.take j)).1 < 2 * (gPrefix i 0 (xs.take j)).2 := by
+        have h_pos_r : 0 < (xi.p ^ xi.e) * (abundance (xs.drop j)).2 := Nat.mul_pos hpe_pos hsp.2
+        have : (gPrefix i 0 (xs.take j)).1 * ((xi.p ^ xi.e) * (abundance (xs.drop j)).2) <
+            (2 * (gPrefix i 0 (xs.take j)).2) * ((xi.p ^ xi.e) * (abundance (xs.drop j)).2) := by
+          simpa [Nat.mul_assoc] using hlt_a
+        exact Nat.lt_of_mul_lt_mul_right this
+      have hr1 : 1 <= box.length - j := Nat.sub_pos_of_lt hjlen
+      have h2B : 2 * prodB <= 4 * (box.length - j) * prodB := by
+        have : 2 * 1 * prodB <= 4 * (box.length - j) * prodB :=
+          Nat.mul_le_mul_right prodB (by omega)
+        simpa [Nat.mul_one] using this
+      omega
+    -- Coprime z1 (abundance (xs.drop j)).2
+    have hcop_suf : Nat.Coprime (gPrefix i 0 (xs.take j)).1 (abundance (xs.drop j)).2 := by
+      clear hxi hz_le hble hmul he hsuf_gb hs12
+      have : forall ys, (forall y, List.Mem y ys -> And (sj.p <= y.p) (And (1 <= y.e) (forall d, 1 < d -> d < y.p -> Not (Dvd.dvd d y.p)))) ->
+          Nat.Coprime (gPrefix i 0 (xs.take j)).1 (abundance ys).2 := by
+        intro ys hys
+        induction ys with
+        | nil => simp [abundance]
+        | cons y ys ihy =>
+          have hy := hys y (List.Mem.head _)
+          have hcop_y : Nat.Coprime (gPrefix i 0 (xs.take j)).1 y.p :=
+            coprime_of_lt_prime hzp.1 (Nat.lt_of_lt_of_le hz1_lt hy.1) hy.2.2
+          simp only [abundance, factor, mulPair]
+          exact Nat.Coprime.mul_right (Nat.Coprime.pow_right y.e hcop_y) (ihy (fun w hw => hys w (List.Mem.tail _ hw)))
+      exact this (xs.drop j) hsuf_mem
+    have hpe2 : 2 <= xi.p ^ xi.e := by
+      have h1 : 1 <= xi.e := inside_minE hx xi (List.mem_of_mem_take hxi.1)
+      exact Nat.le_trans hxi_base (Nat.le_self_pow (by omega) xi.p)
+    -- Apply g_arith_absurd
+    let z1 := (gPrefix i 0 (xs.take j)).1
+    let z2 := (gPrefix i 0 (xs.take j)).2
+    let pe := xi.p ^ xi.e
+    exact g_arith_absurd (Nat.mul_div_cancel' (Nat.gcd_dvd_left z1 pe))
+      (Nat.mul_div_cancel' (Nat.gcd_dvd_right z1 pe))
+      (Nat.coprime_div_gcd_div_gcd (Nat.gcd_pos_of_pos_left pe hzp.1))
+      hzp.1 hzp.2 hpe2 hsp.2 hs12 hz_le hmul (Nat.sub_pos_of_lt hjlen)
+      hcop_suf hsuf_gb.2 (by rw [htd.1, htd.2, hxi.2.1, hxi.2.2] at he; simpa [Nat.mul_assoc] using he)
+
+private theorem tree_sound {box : List Slot} {t : ATree} (ht : checkTree box t = true)
+    {xs : List Power} (hx : Inside 0 box xs) :
+    (abundance xs).1 = 2 * (abundance xs).2 -> False := by
+  intro he
+  induction t generalizing box with
+  | U =>
+    have hu := Nat.mul_lt_mul_of_pos_right (blt_sound (show checkLeafU box = true from ht))
+      (abundance_pos hx)
+    have hb := (bounds hx).2
+    unfold Below at hb
+    rw [he, Nat.mul_assoc, Nat.mul_comm (abundance xs).2, <- Nat.mul_assoc] at hb
+    exact Nat.not_lt_of_ge hb hu
+  | L =>
+    have hl := Nat.mul_lt_mul_of_pos_right (blt_sound (show checkLeafL box = true from ht))
+      (abundance_pos hx)
+    have hb := (bounds hx).1
+    unfold Below at hb
+    rw [he, Nat.mul_assoc, Nat.mul_comm (abundance xs).2, <- Nat.mul_assoc] at hb
+    exact Nat.not_lt_of_ge hb hl
+  | S ds => contradiction
+  | F _ _ => contradiction
+  | V _ => contradiction
+  | P _ => contradiction
+  | J _ => contradiction
+  | O _ _ => contradiction
+  | C _ => contradiction
+  | G i j =>
+    -- Every valid G leaf satisfies 4 * r * B < m <= prime_j, which is impossible.
+    exfalso
+    simp only [checkTree, checkLeafG, Bool.and_eq_true] at ht
+    have hij : i < j := blt_sound ht.1.1.2
+    have hjlen : j < box.length := blt_sound ht.1.2
+    have hrest := ht.2
+    split at hrest
+    next => contradiction
+    next sj hsj =>
+      cases hlt4 : Nat.ble sj.p (4 * (box.length - j)) with
+      | true => simp [hlt4] at hrest
+      | false =>
+        simp only [hlt4] at hrest
+        split at hrest
+        next => contradiction
+        next prodB hprod =>
+          have hble : prodB <= (sj.p - 1) / (4 * (box.length - j)) := ble_sound hrest
+          have hhmul : 4 * (box.length - j) * prodB < sj.p := by
+            have h1 : 4 * (box.length - j) * prodB <= 4 * (box.length - j) * ((sj.p - 1) / (4 * (box.length - j))) :=
+              Nat.mul_le_mul_left _ hble
+            have h2 : 4 * (box.length - j) * ((sj.p - 1) / (4 * (box.length - j))) <= sj.p - 1 := by
+              rw [Nat.mul_comm]
+              exact Nat.div_mul_le_self _ _
+            have hpos : 0 < sj.p := by
+              cases (at_slot hx hsj) with
+              | intro xj hxj => exact hxj.minP
+            exact Nat.lt_of_le_of_lt (Nat.le_trans h1 h2) (Nat.sub_lt hpos (Nat.succ_pos 0))
+          exact g_slot_absurd hx hsj hij hjlen hprod hble hhmul he
+  | N i d =>
+    simp only [checkTree, checkLeafN] at ht
+    split at ht
+    next => contradiction
+    next s hs =>
+      cases at_slot hx hs
+      rename_i x h
+      simp only [Bool.and_eq_true, Nat.beq_eq] at ht
+      have hp := fixed_value h.minP h.pLo h.pHi ht.1.1.1
+      have hn := h.prime d
+      rw [hp] at hn
+      exact hn (blt_sound ht.1.1.2) (blt_sound ht.1.2) (divides_sound ht.2)
+  | X i =>
+    simp only [checkTree, checkLeafX] at ht
+    split at ht
+    next => contradiction
+    next s hs =>
+      cases at_slot hx hs
+      rename_i x h
+      simp only [Bool.and_eq_true] at ht
+      have hf := fixed_sound ht.1.2
+      have hp := fixed_value h.minP h.pLo h.pHi hf.1
+      have heq := fixed_value h.minE h.eLo h.eHi hf.2
+      have hn := h.modular (ble_sound ht.1.1)
+      rw [hp, heq] at hn
+      exact hn (divides_sound ht.2)
+  | SP i mid l r il ir =>
+    cases hg : getSlot box i <;> simp [checkTree, splitPrime, hg] at ht
+    split at ht <;> simp at ht
+    rename_i _ c hc
+    split at hc <;> try contradiction
+    split at hc <;> try contradiction
+    rename_i a ha
+    split at hc <;> try contradiction
+    rename_i b hb
+    simp at hc
+    subst c
+    simp [propagateBox] at ha hb
+    rw [<- ha.2, <- hb.2] at ht
+    exact (prime_cover mid i hx).elim (il ht.1) (ir ht.2)
+  | SE i l r il ir =>
+    cases hg : getSlot box i <;> simp [checkTree, splitExponent, hg] at ht
+    split at ht <;> simp at ht
+    rename_i s c hc
+    split at hc <;> simp at hc
+    subst c
+    simp only [next_exp hg] at ht
+    exact (exponent_cover i hx).elim (il ht.1) (ir ht.2)

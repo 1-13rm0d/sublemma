@@ -1,15 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 
 	"github.com/1-13rm0d/sublemma/tools/internal/strictjson"
 )
 
 const (
 	minPrimeSlots                   = 2
-	maxPrimeSlots                   = 8
+	maxPrimeSlots                   = 16
 	maxTreeNodes                    = 200_000
 	maxPrimeBound            uint64 = 1_000_000_000
 	maxExpBound              uint64 = 64
@@ -31,19 +33,21 @@ type SlotBound struct {
 
 // Spec describes the initial box, exclusion predicate, and resource budget.
 type Spec struct {
-	Mode              string      `json:"mode"`
-	Slots             []SlotBound `json:"slots"`
-	OddOnly           bool        `json:"odd_only,omitempty"`
-	EvenExps          bool        `json:"even_exps,omitempty"`
-	SubsetSum         bool        `json:"subset_sum,omitempty"`
-	RangeSplit        bool        `json:"range_split,omitempty"`
-	ForbiddenSigmaMod uint64      `json:"forbidden_sigma_mod,omitempty"`
-	TargetLoNum       uint64      `json:"target_lo_num,omitempty"`
-	TargetLoDen       uint64      `json:"target_lo_den,omitempty"`
-	TargetHiNum       uint64      `json:"target_hi_num,omitempty"`
-	TargetHiDen       uint64      `json:"target_hi_den,omitempty"`
-	MaxNodes          int         `json:"max_nodes"`
-	Tree              *TreeNode   `json:"tree,omitempty"`
+	Mode               string      `json:"mode"`
+	Slots              []SlotBound `json:"slots"`
+	OddOnly            bool        `json:"odd_only,omitempty"`
+	EvenExps           bool        `json:"even_exps,omitempty"`
+	SubsetSum          bool        `json:"subset_sum,omitempty"`
+	RangeSplit         bool        `json:"range_split,omitempty"`
+	ForbiddenSigmaMod  uint64      `json:"forbidden_sigma_mod,omitempty"`
+	ForbiddenSigmaMods []uint64    `json:"forbidden_sigma_mods,omitempty"`
+	EulerSlot          *int        `json:"euler_slot,omitempty"`
+	TargetLoNum        uint64      `json:"target_lo_num,omitempty"`
+	TargetLoDen        uint64      `json:"target_lo_den,omitempty"`
+	TargetHiNum        uint64      `json:"target_hi_num,omitempty"`
+	TargetHiDen        uint64      `json:"target_hi_den,omitempty"`
+	MaxNodes           int         `json:"max_nodes"`
+	Tree               *TreeNode   `json:"tree,omitempty"`
 }
 
 // ParseSpec accepts exactly one strict JSON object and validates its bounds
@@ -62,6 +66,24 @@ func ParseSpec(raw []byte) (Spec, error) {
 	}
 	if err := spec.Validate(); err != nil {
 		return Spec{}, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return Spec{}, err
+	}
+	for key := range fields {
+		low := strings.ToLower(key)
+		if spec.Mode != "odd_perfect" && low == "forbidden_sigma_mods" {
+			return Spec{}, fmt.Errorf("forbidden_sigma_mods is only supported in odd_perfect mode")
+		}
+		if spec.Mode == "unitary_perfect" || spec.Mode == "odd_perfect" {
+			if low == "subset_sum" || strings.HasPrefix(low, "target_") {
+				return Spec{}, fmt.Errorf("%s does not accept %s", spec.Mode, key)
+			}
+			if spec.Mode == "odd_perfect" && (low == "even_exps" || low == "forbidden_sigma_mod") {
+				return Spec{}, fmt.Errorf("odd_perfect does not accept %s", key)
+			}
+		}
 	}
 	return spec, nil
 }
@@ -82,6 +104,14 @@ func (s Spec) Validate() error {
 	if s.ForbiddenSigmaMod == 1 || s.ForbiddenSigmaMod > maxModulus {
 		return fmt.Errorf("forbidden_sigma_mod must be zero or between 2 and %d",
 			maxModulus)
+	}
+	if s.Mode != "odd_perfect" {
+		if s.EulerSlot != nil {
+			return fmt.Errorf("euler_slot is only supported in odd_perfect mode")
+		}
+		if len(s.ForbiddenSigmaMods) > 0 {
+			return fmt.Errorf("forbidden_sigma_mods is only supported in odd_perfect mode")
+		}
 	}
 
 	for i, b := range s.Slots {
@@ -132,6 +162,56 @@ func (s Spec) Validate() error {
 		s.TargetHiNum != 0 || s.TargetHiDen != 0
 
 	switch s.Mode {
+	case "odd_perfect":
+		if !s.OddOnly || s.EvenExps {
+			return fmt.Errorf("odd_perfect requires odd_only and rejects even_exps")
+		}
+		if s.ForbiddenSigmaMod != 0 {
+			return fmt.Errorf("odd_perfect does not accept forbidden_sigma_mod")
+		}
+		if hasTarget {
+			return fmt.Errorf("odd_perfect does not accept ratio targets")
+		}
+		if s.EulerSlot == nil || *s.EulerSlot < 0 || *s.EulerSlot >= len(s.Slots) {
+			return fmt.Errorf("odd_perfect requires euler_slot between 0 and %d", len(s.Slots)-1)
+		}
+		if len(s.ForbiddenSigmaMods) > 8 {
+			return fmt.Errorf("forbidden_sigma_mods must have at most 8 entries")
+		}
+		seenMod := make(map[uint64]bool, len(s.ForbiddenSigmaMods))
+		for _, m := range s.ForbiddenSigmaMods {
+			if m < 2 || m > maxModulus {
+				return fmt.Errorf("forbidden_sigma_mods entries must be between 2 and %d", maxModulus)
+			}
+			if seenMod[m] {
+				return fmt.Errorf("duplicate forbidden_sigma_mods entry %d", m)
+			}
+			seenMod[m] = true
+		}
+		for i, b := range s.Slots {
+			if i == *s.EulerSlot {
+				if b.MinExp%4 != 1 {
+					return fmt.Errorf("euler_slot %d min_exp must be 1 mod 4", i)
+				}
+				if b.MaxExp != 0 && b.MaxExp%4 != 1 {
+					return fmt.Errorf("euler_slot %d max_exp must be 1 mod 4", i)
+				}
+				if b.MinPrime == b.MaxPrime && b.MinPrime%4 != 1 {
+					return fmt.Errorf("euler_slot %d fixed prime must be 1 mod 4", i)
+				}
+			} else {
+				if b.MinExp < 2 || b.MinExp%2 != 0 {
+					return fmt.Errorf("non-euler slot %d min_exp must be even and at least 2", i)
+				}
+				if b.MaxExp != 0 && b.MaxExp%2 != 0 {
+					return fmt.Errorf("non-euler slot %d max_exp must be even", i)
+				}
+			}
+		}
+	case "unitary_perfect":
+		if hasTarget {
+			return fmt.Errorf("unitary_perfect does not accept ratio targets")
+		}
 	case "quasi_perfect":
 		if !s.OddOnly || !s.EvenExps {
 			return fmt.Errorf("quasi_perfect requires odd_only and even_exps")

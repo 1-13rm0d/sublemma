@@ -36,7 +36,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("abundance-tree-cert", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	specPath := fs.String("spec", "", "JSON specification file, or - for stdin")
+	specPath := fs.String("spec", "", "JSON specification file, or - for stdin (quasi_perfect, unitary_perfect, odd_weird, ratio_window)")
 	format := fs.String("format", "json", "report format: json or markdown")
 	emitPath := fs.String("emit", "", "optional Lean certificate output path")
 	wrapper := fs.String("wrapper", "standalone", "Lean wrapper: standalone or oma")

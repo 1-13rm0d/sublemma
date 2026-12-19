@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -238,6 +239,121 @@ func TestCLINegativeControls(t *testing.T) {
 		code := runCLI(args, &out, &errBuf)
 		if code == 0 {
 			t.Fatalf("expected non-zero exit for args=%v, got 0 (stdout=%s)", args, out.String())
+		}
+	}
+}
+
+func TestEvalMDWitnessesAndNegativeControls(t *testing.T) {
+	cases := []struct {
+		name       string
+		a          []int64
+		eps        []int64
+		d          int64
+		wantLevels int
+		wantMD     int
+	}{
+		{"tiny", []int64{1, 2, 2}, []int64{1, 10, -10}, 1, 6, 3},
+		{"interior_tie_allowed", []int64{1, 1, 1, 1}, []int64{0, 1, 2, 3}, 1, 5, 2},
+		{
+			"d3_n7_h12",
+			[]int64{6, 12, 24, 48, 96, 192, 384, 510, 516, 85, 170, 340},
+			[]int64{1, 2, 4, 8, 16, 32, 64, 25600, -25600, 2560, -2560, 2560},
+			3, 1964, 325,
+		},
+		{
+			"d25_n2_h9",
+			[]int64{50, 100, 8, 16, 32, 48, 48, 51, 102},
+			[]int64{1, 2, 32, 64, 128, 1600000, -1600000, 16000, -48000},
+			25, 286, 56,
+		},
+		{
+			"d11_n7_h14",
+			[]int64{22, 44, 88, 176, 352, 704, 1408, 1870, 1892, 85, 170, 340, 680, 1360},
+			[]int64{1, 2, 4, 8, 16, 32, 64, 25600, -25600, 2560, -2560, 2560, -2560, 2560},
+			11, 7428, 865,
+		},
+		{"shift_max_exact", []int64{math.MaxInt64}, []int64{0}, math.MaxInt64, 2, 1},
+		{"shift_overflow_safe", []int64{math.MaxInt64 - 1, 1}, []int64{0, 1}, 5, 4, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := EvalMD(tc.a, tc.eps, tc.d)
+			if err != nil {
+				t.Fatalf("EvalMD failed: %v", err)
+			}
+			if res.Levels != tc.wantLevels || res.MD != tc.wantMD {
+				t.Fatalf("got (levels=%d, M_d=%d), want (%d, %d)", res.Levels, res.MD, tc.wantLevels, tc.wantMD)
+			}
+		})
+	}
+
+	bad := []struct {
+		name    string
+		a       []int64
+		eps     []int64
+		d       int64
+		wantErr string
+	}{
+		{"empty", nil, nil, 1, "out of range"},
+		{"length_mismatch", []int64{1, 2}, []int64{0}, 1, "length mismatch"},
+		{"non_positive_d", []int64{1, 2}, []int64{0, 1}, 0, "strictly positive"},
+		{"neg_d", []int64{1, 2}, []int64{0, 1}, -3, "strictly positive"},
+		{"non_positive_a", []int64{0, 1}, []int64{0, 1}, 1, "strictly positive"},
+		{"tied_min_max", []int64{1, 1}, []int64{5, 5}, 1, "non-unique minimum"},
+		{"tied_min_only", []int64{1, 1, 1}, []int64{0, 0, 1}, 1, "non-unique minimum"},
+		{"tied_max_only", []int64{1, 1, 1}, []int64{0, 1, 1}, 1, "non-unique maximum"},
+		{"too_large_dim", make([]int64, MaxAmpDim+1), make([]int64, MaxAmpDim+1), 1, "out of range"},
+		{"a_overflow", []int64{math.MaxInt64, 1}, []int64{0, 1}, 1, "overflow"},
+		{"pos_eps_overflow", []int64{1, 2}, []int64{math.MaxInt64, 1}, 1, "overflow"},
+		{"neg_eps_overflow", []int64{1, 2}, []int64{math.MinInt64, -1}, 1, "overflow"},
+	}
+	for _, tc := range bad {
+		t.Run("bad_"+tc.name, func(t *testing.T) {
+			_, err := EvalMD(tc.a, tc.eps, tc.d)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+
+	var okOut, okErr bytes.Buffer
+	if code := runCLI([]string{"md", "-a", "1,2,2", "-eps", "1,10,-10", "-d", "1"}, &okOut, &okErr); code != 0 {
+		t.Fatalf("expected exit 0 for valid md CLI, got %d (stderr=%s)", code, okErr.String())
+	}
+	var got MDResult
+	if err := json.Unmarshal(okOut.Bytes(), &got); err != nil {
+		t.Fatalf("invalid md JSON %q: %v", okOut.String(), err)
+	}
+	if got.H != 3 || got.D != 1 || got.Levels != 6 || got.MD != 3 || math.Abs(got.Base-math.Pow(3, 1.0/3.0)) > 1e-12 {
+		t.Fatalf("unexpected md CLI JSON: %+v", got)
+	}
+
+	badCLI := [][]string{
+		{"md"},
+		{"md", "-a", "1,2", "-eps", "1,2"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "0"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "03"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "+1"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "abc"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "9223372036854775808"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "1", "-d", "2"},
+		{"md", "-a", "1,2", "-a", "1,2", "-eps", "1,2", "-d", "1"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-eps", "1,2", "-d", "1"},
+		{"md", "-a", "01,2", "-eps", "1,2", "-d", "1"},
+		{"md", "-a", "1,2", "-eps", "+1,2", "-d", "1"},
+		{"md", "-a", "1,1", "-eps", "5,5", "-d", "1"},
+		{"md", "-a", "1,2", "-eps", "1,2", "-d", "1", "extra"},
+	}
+	for _, args := range badCLI {
+		var out, errBuf bytes.Buffer
+		if code := runCLI(args, &out, &errBuf); code == 0 {
+			t.Fatalf("expected non-zero exit for args=%v", args)
+		}
+		if args[len(args)-1] == "extra" && !strings.Contains(errBuf.String(), "unexpected positional") {
+			t.Fatalf("expected positional diagnostic in stderr, got %q", errBuf.String())
 		}
 	}
 }

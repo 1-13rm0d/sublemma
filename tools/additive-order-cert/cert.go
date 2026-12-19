@@ -37,7 +37,19 @@ type WeightResult struct {
 	Err    string `json:"error,omitempty"`
 }
 
-// ParseInt64CSV parses a comma-separated list of strict base-10 int64 values.
+// parseStrictInt64 parses a canonical base-10 signed int64 value (no leading zeros or '+').
+func parseStrictInt64(s string) (int64, error) {
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid base-10 integer %q: %w", s, err)
+	}
+	if strconv.FormatInt(v, 10) != s {
+		return 0, fmt.Errorf("non-canonical base-10 integer %q", s)
+	}
+	return v, nil
+}
+
+// ParseInt64CSV parses a comma-separated list of canonical base-10 int64 values.
 func ParseInt64CSV(s string) ([]int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -50,9 +62,9 @@ func ParseInt64CSV(s string) ([]int64, error) {
 		if p == "" {
 			return nil, fmt.Errorf("empty element at index %d", i)
 		}
-		v, err := strconv.ParseInt(p, 10, 64)
+		v, err := parseStrictInt64(p)
 		if err != nil {
-			return nil, fmt.Errorf("invalid integer %q at index %d: %w", p, i, err)
+			return nil, fmt.Errorf("element %d: %w", i, err)
 		}
 		out[i] = v
 	}
@@ -254,6 +266,134 @@ func EvalAmplification(a, eps []int64) (AmpResult, error) {
 		CBt:  cBt,
 		C:    cIn + cBt,
 		Base: math.Pow(float64(L), 1.0/float64(m)),
+	}, nil
+}
+
+// MDResult holds the verified output of EvalMD.
+type MDResult struct {
+	H      int     `json:"h"`
+	D      int64   `json:"d"`
+	Levels int     `json:"levels"`
+	MD     int     `json:"M_d"`
+	Base   float64 `json:"base"`
+}
+
+// EvalMD computes the nested-collision count M_d(a, eps) for positive int64
+// weights a, integer perturbations eps, and positive shift d:
+// M_d = #{s achieved : s+d achieved and R_s & L_{s+d} == 0},
+// requiring every achieved level F_s = {T : a(T) = s} to have a unique
+// eps-minimum L_s and a unique eps-maximum R_s (interior ties are allowed).
+func EvalMD(a, eps []int64, d int64) (MDResult, error) {
+	h := len(a)
+	if h < 1 || h > MaxAmpDim {
+		return MDResult{}, fmt.Errorf("dimension h=%d out of range [1, %d]", h, MaxAmpDim)
+	}
+	if len(eps) != h {
+		return MDResult{}, fmt.Errorf("length mismatch: len(a)=%d != len(eps)=%d", h, len(eps))
+	}
+	if d <= 0 {
+		return MDResult{}, fmt.Errorf("shift d=%d must be strictly positive", d)
+	}
+	var sumA, sumPosE, sumNegE int64
+	for i := 0; i < h; i++ {
+		if a[i] <= 0 {
+			return MDResult{}, fmt.Errorf("a[%d]=%d must be strictly positive", i, a[i])
+		}
+		var err error
+		sumA, err = checkedAdd64(sumA, a[i])
+		if err != nil {
+			return MDResult{}, fmt.Errorf("sum(a) overflows int64: %w", err)
+		}
+		if eps[i] >= 0 {
+			sumPosE, err = checkedAdd64(sumPosE, eps[i])
+			if err != nil {
+				return MDResult{}, fmt.Errorf("sum of positive eps overflows int64: %w", err)
+			}
+		} else {
+			sumNegE, err = checkedAdd64(sumNegE, eps[i])
+			if err != nil {
+				return MDResult{}, fmt.Errorf("sum of negative eps overflows int64: %w", err)
+			}
+		}
+	}
+	_ = sumA
+	_ = sumPosE
+	_ = sumNegE
+
+	n := 1 << h
+	triples := make([]ampTriple, 1, n)
+	triples[0] = ampTriple{sa: 0, se: 0, mask: 0}
+	for i := 0; i < h; i++ {
+		ai, ei := a[i], eps[i]
+		bit := uint32(1) << uint(i)
+		curLen := len(triples)
+		for j := 0; j < curLen; j++ {
+			t := triples[j]
+			triples = append(triples, ampTriple{
+				sa:   t.sa + ai,
+				se:   t.se + ei,
+				mask: t.mask | bit,
+			})
+		}
+	}
+	sort.Slice(triples, func(i, j int) bool {
+		if triples[i].sa != triples[j].sa {
+			return triples[i].sa < triples[j].sa
+		}
+		return triples[i].se < triples[j].se
+	})
+
+	type levelExt struct {
+		s          int64
+		minM, maxM uint32
+	}
+	levels := make([]levelExt, 0, n)
+	idx := 0
+	for idx < n {
+		sa := triples[idx].sa
+		start := idx
+		idx++
+		for idx < n && triples[idx].sa == sa {
+			idx++
+		}
+		if idx-start > 1 {
+			if triples[start].se == triples[start+1].se {
+				return MDResult{}, fmt.Errorf("non-unique minimum eps=%d on level s=%d", triples[start].se, sa)
+			}
+			if triples[idx-1].se == triples[idx-2].se {
+				return MDResult{}, fmt.Errorf("non-unique maximum eps=%d on level s=%d", triples[idx-1].se, sa)
+			}
+		}
+		levels = append(levels, levelExt{
+			s:    sa,
+			minM: triples[start].mask,
+			maxM: triples[idx-1].mask,
+		})
+	}
+
+	md := 0
+	p, q := 0, 0
+	ln := len(levels)
+	for p < ln && q < ln {
+		target, err := checkedAdd64(levels[p].s, d)
+		if err != nil {
+			break
+		}
+		for q < ln && levels[q].s < target {
+			q++
+		}
+		if q < ln && levels[q].s == target && (levels[p].maxM&levels[q].minM) == 0 {
+			md++
+		}
+		p++
+	}
+
+	return MDResult{
+		H:      h,
+		D:      d,
+		Levels: ln,
+		MD:     md,
+		Base:   math.Pow(float64(md), 1.0/float64(h)),
 	}, nil
 }
 

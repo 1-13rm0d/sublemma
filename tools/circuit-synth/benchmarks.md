@@ -25,7 +25,6 @@ The historical SAT files also offered either the AND or the OR of inputs 0
 and 1 as an eleventh wire. These constructions use ordinary input wires and
 meet the same 20-gate budget. The Fano test uses point coordinates 0–6 and
 line coordinates 7–13 with the desk's cyclic incidence convention.
-[Archived Petersen generator and file hashes](https://github.com/m66se/toolset/issues/247#issuecomment-7295836494)
 · [Petersen definition](https://github.com/open-goat/pequalnp-proofs/blob/3f8ca69acf92f56acf73b1070455176fd6f37f58/lean/PEqualNP/Outside/L_meta_1507.lean)
 · [Fano definition](https://github.com/open-goat/pequalnp-proofs/blob/3f8ca69acf92f56acf73b1070455176fd6f37f58/lean/PEqualNP/Defs/PencilGate.lean)
 
@@ -52,7 +51,7 @@ for k in 6 7; do
 done
 ```
 
-CaDiCaL 2.1.3 returned UNSAT at six gates after 12 queries with 14 distinct rows. At seven gates it produced a witness after 14 queries with 16 distinct rows. The final circuit replay checked all 25 assignments. Lean 4.36.0 separately checked the emitted literal, its seven gates, earlier-wire reads and all 25 outputs in 14.64 s with only `propext` and `Quot.sound`. A separate Lean structural proof establishes the six-gate exclusion and checks the matching upper bound. This experiment uses the care-set CEGAR method from section 2.6 of Haaswijk's thesis. [Lean proof and exact source](https://github.com/m66se/toolset/issues/338) · [Primary method](https://si2.epfl.ch/~demichel/graduates/theses/winston.pdf#page=68)
+CaDiCaL 2.1.3 returned UNSAT at six gates after 12 queries with 14 distinct rows. At seven gates it produced a witness after 14 queries with 16 distinct rows. The final circuit replay checked all 25 assignments. Lean 4.36.0 separately checked the emitted literal, its seven gates, earlier-wire reads and all 25 outputs in 14.64 s with only `propext` and `Quot.sound`. A separate Lean structural proof establishes the six-gate exclusion and checks the matching upper bound. This experiment uses the care-set CEGAR method from section 2.6 of Haaswijk's thesis. [Primary method](https://si2.epfl.ch/~demichel/graduates/theses/winston.pdf#page=68)
 
 ## Input support on one-each matrices
 
@@ -90,7 +89,7 @@ awk 'BEGIN { for (i=0;i<5;i++) for (j=i;j<5;j++) { s=""; for (x=0;x<5;x++) s=s (
 
 ## Seven-gate monotone crown control
 
-The six-selector crown control from [Issue #404](https://github.com/m66se/toolset/issues/404) (projected from `L-meta-124271` / `L-meta-80850`) constrains 16 assignments on `Fin 4 × Fin 4` one-hot-or-zero axes: row `r ∈ 0..3` sets wire `r` when `r < 3`, column `c ∈ 0..3` sets wire `3 + c` when `c < 3` (index `3` sets no bit in that half), and the output is `(869 : Nat).testBit (4 * r + c)` (active row masks `[5, 6, 3]` plus a dummy zero row and column).
+The six-selector crown control (projected from `L-meta-124271` / `L-meta-80850`) constrains 16 assignments on `Fin 4 × Fin 4` one-hot-or-zero axes: row `r ∈ 0..3` sets wire `r` when `r < 3`, column `c ∈ 0..3` sets wire `3 + c` when `c < 3` (index `3` sets no bit in that half), and the output is `(869 : Nat).testBit (4 * r + c)` (active row masks `[5, 6, 3]` plus a dummy zero row and column).
 
 It demonstrates that minimizing a rectangle or tree/formula representation does not establish the unrestricted monotone DAG gate count: gate sharing (`AND(6, 7)` and `OR(6, 7)`) realizes the table in **7** monotone gates (`[(OR,0,4), (OR,2,5), (AND,6,7), (OR,6,7), (OR,1,8), (OR,3,10), (AND,9,11)]`, output wire `12`), refuting an attempted 8-gate lower bound.
 

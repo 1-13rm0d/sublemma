@@ -28,10 +28,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("arith-witness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	path := flags.String("spec", "", "problem JSON file or - for stdin")
-	finiteBandPath := flags.String("finite-band", "", "finite-band OMA proof JSON spec file or - for stdin (mutually exclusive with -spec)")
+	finiteBandPath := flags.String("finite-band", "", "finite-band chunked proof JSON spec file or - for stdin (mutually exclusive with -spec)")
 	format := flags.String("format", "json", "output format: json, markdown, or lean")
 	emit := flags.String("emit", "", "write a Lean certificate to this file on success")
-	wrapper := flags.String("wrapper", "standalone", "Lean wrapper: standalone or oma")
+	wrapper := flags.String("wrapper", "standalone", "Lean wrapper: standalone")
 	force := flags.Bool("force", false, "replace an existing regular, singly linked output")
 	witness := flags.String("verify-witness", "", "verify an inline JSON assignment or witness envelope")
 	limit := flags.Uint64("max-evals", math.MaxUint64, "maximum evaluated assignments")
@@ -60,7 +60,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *format != "json" && *format != "markdown" && *format != "lean" {
 		return fail(2, fmt.Errorf("invalid format %q", *format))
 	}
-	if *wrapper != "standalone" && *wrapper != "oma" {
+	if *wrapper != "standalone" {
 		return fail(2, fmt.Errorf("invalid wrapper %q", *wrapper))
 	}
 	if hasFB {

@@ -51,7 +51,7 @@ func TestExistsAndLeanWrappers(t *testing.T) {
 		t.Fatalf("unexpected search result: %+v", r)
 	}
 	for wrapper, name := range map[string]string{
-		"standalone": "arith_witness", "oma": "OMA.solution",
+		"standalone": "arith_witness",
 	} {
 		t.Run(wrapper, func(t *testing.T) {
 			dst := filepath.Join(t.TempDir(), "certificate.lean")
@@ -106,8 +106,8 @@ func TestRefuteAndVerifyCompositeWitness(t *testing.T) {
 			t.Errorf("%s: %+v", witness, r)
 		}
 	}
-	code, out, stderr := cli(t, compositeSpec, "-wrapper", "oma", "-format", "lean")
-	if code != 0 || !strings.Contains(out, "theorem OMA.disproof : ¬ (∀") ||
+	code, out, stderr := cli(t, compositeSpec, "-wrapper", "standalone", "-format", "lean")
+	if code != 0 || !strings.Contains(out, "theorem arith_witness : ¬ (∀") ||
 		!strings.Contains(out, "Nat.not_prime_of_mul_eq (a := 2) (b := 5)") {
 		t.Fatalf("refutation: code=%d, out=%s, stderr=%s", code, out, stderr)
 	}

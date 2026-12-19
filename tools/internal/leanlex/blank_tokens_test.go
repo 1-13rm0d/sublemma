@@ -26,7 +26,7 @@ func TestBlankCommentsFromTokensParityAndGuards(t *testing.T) {
 				`def s2 : String := r#"/- not a block -/"#`,
 				`def s3 (x : Nat) : String := s!"-- {x}"`,
 				`def c1 : Char := '"'`,
-				"theorem OMA.solution : True := trivial -- trailing",
+				"theorem Demo.solution : True := trivial -- trailing",
 				"",
 			}, "\n"),
 		},

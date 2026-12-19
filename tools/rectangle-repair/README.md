@@ -2,7 +2,7 @@
 
 Find up to two additional empty rectangles that cover the remaining required cells in a Boolean matrix. A successful answer lists the rectangles. An impossible answer gives an odd cycle of required cells, which can be checked against the matrix without repeating the search.
 
-Run from the Toolset repository root.
+Run from the repository root.
 
 ```sh
 go build -o /tmp/rectangle-repair ./tools/rectangle-repair
@@ -23,4 +23,4 @@ The two remaining diagonal cells each need their own rectangle. Removing the fix
 
 Two required cells conflict when either crossed cell is forbidden. A set of cells fits in one empty rectangle exactly when it contains no conflicting pair. The solver tests whether the conflict graph is bipartite. For a bipartite graph the row and column projections of each color class give the repair. A same-color edge during breadth-first search gives a simple odd cycle. The solver tests conflicts directly against the input matrix, using quadratic time in the number of remaining cells and linear working space for the graph traversal.
 
-This test also certifies failed partial covers in larger searches. On the 21×21 projective-plane table, every choice of four translation orbits leaves a three-cell obstruction to any two-rectangle completion. [Pinned search and replay](https://github.com/m66se/toolset/issues/315#issuecomment-7308628691)
+This test also certifies failed partial covers in larger searches. On the 21×21 projective-plane table, every choice of four translation orbits leaves a three-cell obstruction to any two-rectangle completion.

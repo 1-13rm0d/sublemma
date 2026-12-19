@@ -26,7 +26,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	path := flags.String("spec", "", "orbit JSON file or - for stdin")
 	format := flags.String("format", "json", "output format: json, markdown, or lean")
 	emit := flags.String("emit", "", "write a Lean certificate to this file on completion")
-	wrapper := flags.String("wrapper", "standalone", "Lean wrapper: standalone or oma")
+	wrapper := flags.String("wrapper", "standalone", "Lean wrapper: standalone")
 	force := flags.Bool("force", false, "replace an existing regular, singly linked output")
 	maxBytes := flags.Int64("max-bytes", 4194304, "maximum bytes in the spec")
 	if err := flags.Parse(args); err != nil {
@@ -44,7 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if flags.NArg() != 0 || *path == "" || *maxBytes <= 0 || *maxBytes >= int64(math.MaxInt) ||
 		((*force || emitSet) && *emit == "") ||
 		(*format != "json" && *format != "markdown" && *format != "lean") ||
-		(*wrapper != "standalone" && *wrapper != "oma") {
+		(*wrapper != "standalone") {
 		return fail(2, fmt.Errorf("invalid arguments (see -help)"))
 	}
 	raw, inputPath, inputInfo, err := readSpec(*path, stdin, *maxBytes)

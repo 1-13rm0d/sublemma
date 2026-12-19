@@ -118,9 +118,8 @@ func TestEmitLeanProofs(t *testing.T) {
 		name, spec, wrapper string
 		want                []string
 	}{
-		{"cycle", forbidden, "oma", []string{"theorem OMA.disproof", "Function.iterate_add_apply", "induction q with", "Nat.mod_add_div", "Nat.mod_lt", "orbit0_closed", "orbit0_never", "orbit0_avoid_3"}},
+		{"cycle", forbidden, "standalone", []string{"theorem orbit_certificate", "Function.iterate_add_apply", "induction q with", "Nat.mod_add_div", "Nat.mod_lt", "orbit0_closed", "orbit0_never", "orbit0_avoid_3"}},
 		{"hit", collatz, "standalone", []string{"theorem orbit_certificate", "orbit_certificate_3", "orbit0_hit", "orbit2_avoid_8", "orbitStep^[8]", "decide +kernel"}},
-		{"hit OMA", collatz, "oma", []string{"theorem OMA.solution :", "theorem OMA.solution_3 :", "∃ k"}},
 		{"fixed chunks", fixedSpec("nat", `"x"`, "1", 17), "standalone", []string{"orbitStep^[16]", "orbitStep^[17]", "Function.iterate_add_apply", "decide +kernel"}},
 	}
 	for _, tc := range cases {

@@ -4,7 +4,7 @@ Reconstruct deterministic unit-propagation (RUP) hint indices from an explicitly
 
 ## Usage
 
-From the `toolset` repository root:
+From the repository root:
 
 ```sh
 go build -trimpath -o /tmp/rup-hints ./tools/rup-hints

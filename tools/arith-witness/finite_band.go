@@ -40,7 +40,7 @@ type FiniteBandPrime struct {
 	P uint64 `json:"p"`
 }
 
-// FiniteBandSpec defines a bounded finite-band OMA proof synthesis request (#1623, #1700).
+// FiniteBandSpec defines a bounded finite-band chunked proof synthesis request.
 type FiniteBandSpec struct {
 	ID              string              `json:"id"`
 	Predicate       string              `json:"predicate"` // "palindrome_free" | "witness_tuple" | "prime_in_interval"
@@ -127,7 +127,7 @@ func parseFiniteBandSpec(raw []byte) (*FiniteBandSpec, error) {
 		return nil, fmt.Errorf("invalid oma_import %q", spec.OMAImport)
 	}
 	if spec.TargetNamespace == "" {
-		spec.TargetNamespace = "OMA"
+		spec.TargetNamespace = "Sublemma"
 	}
 	if !leanName.MatchString(spec.TargetNamespace) {
 		return nil, fmt.Errorf("invalid target_namespace %q", spec.TargetNamespace)

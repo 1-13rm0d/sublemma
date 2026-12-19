@@ -25,14 +25,14 @@ func TestVerifiedLiveFixturesAndInconclusiveControl(t *testing.T) {
 		t.Fatalf("Fixture 1 failed independent 729-cube verification: %v", err)
 	}
 
-	// Fixture 2 (L-lib-7250, Hermochi Comment 2): lo=3997358549, hi=246526819, cap=14 -> 15-point packing.
+	// Fixture 2 (L-lib-7250): lo=3997358549, hi=246526819, cap=14 -> 15-point packing.
 	t2 := uint64(3997358549) | (uint64(246526819) << 32)
 	hermochi7250 := []int{17, 38, 55, 52, 2, 7, 22, 47, 11, 29, 26, 57, 37, 32, 12}
 	if err := VerifyPacking(6, t2, hermochi7250); err != nil {
-		t.Fatalf("Hermochi L-lib-7250 fixture failed VerifyPacking: %v", err)
+		t.Fatalf("L-lib-7250 fixture failed VerifyPacking: %v", err)
 	}
 	if err := VerifyPackingAgainstAllCubes(6, t2, hermochi7250); err != nil {
-		t.Fatalf("Hermochi L-lib-7250 fixture failed 729-cube check: %v", err)
+		t.Fatalf("L-lib-7250 fixture failed 729-cube check: %v", err)
 	}
 	res2, err := ScreenCubeCover(6, t2, 14, "lower")
 	if err != nil {
@@ -45,14 +45,14 @@ func TestVerifiedLiveFixturesAndInconclusiveControl(t *testing.T) {
 		t.Fatalf("L-lib-7250 generated packing failed 729-cube check: %v", err)
 	}
 
-	// Fixture 3 (L-lib-7303, Hermochi Comment 3 positive-draw falsifier): lo=3251821434, hi=3164812159, cap=13, mode=upper.
+	// Fixture 3 (L-lib-7303, positive-draw falsifier): lo=3251821434, hi=3164812159, cap=13, mode=upper.
 	t3 := uint64(3251821434) | (uint64(3164812159) << 32)
 	hermochi7303 := []int{24, 58, 17, 48, 35, 11, 5, 38, 20, 12, 41, 60, 30, 53}
 	if err := VerifyPacking(6, t3, hermochi7303); err != nil {
-		t.Fatalf("Hermochi L-lib-7303 fixture failed VerifyPacking: %v", err)
+		t.Fatalf("L-lib-7303 fixture failed VerifyPacking: %v", err)
 	}
 	if err := VerifyPackingAgainstAllCubes(6, t3, hermochi7303); err != nil {
-		t.Fatalf("Hermochi L-lib-7303 fixture failed 729-cube check: %v", err)
+		t.Fatalf("L-lib-7303 fixture failed 729-cube check: %v", err)
 	}
 	res3, err := ScreenCubeCover(6, t3, 13, "upper")
 	if err != nil {
@@ -65,7 +65,7 @@ func TestVerifiedLiveFixturesAndInconclusiveControl(t *testing.T) {
 		t.Fatalf("L-lib-7303 generated packing failed 729-cube check: %v", err)
 	}
 
-	// Fixture 4 (PackingGapFourStructural, Hermochi 4-bit mask 5886 cap 4 inconclusive control).
+	// Fixture 4 (PackingGapFourStructural, 4-bit mask 5886 cap 4 inconclusive control).
 	for _, mode := range []string{"lower", "upper"} {
 		res4, err := ScreenCubeCover(4, 5886, 4, mode)
 		if err != nil {

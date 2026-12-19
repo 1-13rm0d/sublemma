@@ -303,7 +303,7 @@ func TestSuffixGapGLeafOddPerfectAndControls(t *testing.T) {
 }
 
 func TestOddPerfectJointMultiplicityLeafJ(t *testing.T) {
-	// Root example from m66se/toolset#2043: 10 slots where individual caps at slot 9
+	// Root example: 10 slots where individual caps at slot 9
 	// sum to 26 = A, but slots 7 and 8 share fixed even exponent e=4 and b=1,
 	// discounting 1 to give joint bound 25 < 26.
 	raw := `{
@@ -818,7 +818,7 @@ func TestLeafOOrderRestriction(t *testing.T) {
 }
 
 func TestOddPerfectDirectedCutLeafC(t *testing.T) {
-	// Root fixture from m66se/toolset#2059: witness cut is {6, 8, 9}.
+	// Root fixture: witness cut is {6, 8, 9}.
 	raw := `{
 		"mode": "odd_perfect",
 		"odd_only": true,

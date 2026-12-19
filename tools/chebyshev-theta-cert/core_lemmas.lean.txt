@@ -1,0 +1,686 @@
+import Mathlib
+
+open Real Finset
+
+namespace {{NAMESPACE}}
+
+/-! ### 1. Exact rational upper bound on `Real.log` via `atanh` series -/
+
+lemma log_ratio_le_atanh_ub {u : ℝ} (hu0 : 0 ≤ u) (hu1 : u < 1) :
+    Real.log ((1 + u) / (1 - u)) ≤
+      2 * (u + u ^ 3 / 3 + u ^ 5 / 5 + u ^ 7 / 7 + u ^ 9 / (9 * (1 - u ^ 2))) := by
+  let g : ℝ → ℝ := fun t =>
+    2 * (t + t ^ 3 / 3 + t ^ 5 / 5 + t ^ 7 / 7 + t ^ 9 / (9 * (1 - t ^ 2))) -
+      Real.log ((1 + t) / (1 - t))
+  have hg0 : g 0 = 0 := by simp [g]
+  have hderiv : ∀ t ∈ Set.Ico (0 : ℝ) 1,
+      HasDerivAt g (4 * t ^ 10 / (9 * (1 - t ^ 2) ^ 2)) t := by
+    intro t ht
+    have h1m : 0 < 1 - t := by linarith [ht.2]
+    have h1p : 0 < 1 + t := by linarith [ht.1]
+    have h1s : 0 < 1 - t ^ 2 := by nlinarith [ht.1, ht.2]
+    have hd_log : HasDerivAt (fun s => Real.log ((1 + s) / (1 - s))) (2 / (1 - t ^ 2)) t := by
+      have hd_num : HasDerivAt (fun s => 1 + s) 1 t := (hasDerivAt_id t).const_add 1
+      have hd_den : HasDerivAt (fun s => 1 - s) (-1) t := (hasDerivAt_id t).const_sub 1
+      have hd_div : HasDerivAt (fun s => (1 + s) / (1 - s))
+          ((1 * (1 - t) - (1 + t) * (-1)) / (1 - t) ^ 2) t :=
+        hd_num.div hd_den h1m.ne'
+      refine (hd_div.log (div_pos h1p h1m).ne').congr_deriv ?_
+      field_simp
+      ring
+    have hd_poly : HasDerivAt
+        (fun s => 2 * (s + s ^ 3 / 3 + s ^ 5 / 5 + s ^ 7 / 7 + s ^ 9 / (9 * (1 - s ^ 2))))
+        (2 * (1 + t ^ 2 + t ^ 4 + t ^ 6 +
+          (9 * t ^ 8 * (9 * (1 - t ^ 2)) - t ^ 9 * (-18 * t)) / (9 * (1 - t ^ 2)) ^ 2)) t := by
+      have hd9 : HasDerivAt (fun s => s ^ 9 / (9 * (1 - s ^ 2)))
+          ((9 * t ^ 8 * (9 * (1 - t ^ 2)) - t ^ 9 * (-18 * t)) / (9 * (1 - t ^ 2)) ^ 2) t := by
+        have hden : HasDerivAt (fun s => 9 * (1 - s ^ 2)) (-18 * t) t := by
+          refine (((hasDerivAt_pow 2 t).const_sub 1).const_mul 9).congr_deriv ?_
+          push_cast; ring
+        refine ((hasDerivAt_pow 9 t).div hden (by positivity)).congr_deriv ?_
+        push_cast; ring
+      have hsum : HasDerivAt (fun s => s + s ^ 3 / 3 + s ^ 5 / 5 + s ^ 7 / 7)
+          (1 + t ^ 2 + t ^ 4 + t ^ 6) t := by
+        have h3 : HasDerivAt (fun s => s ^ 3 / 3) (t ^ 2) t := by
+          refine ((hasDerivAt_pow 3 t).div_const 3).congr_deriv ?_; push_cast; ring
+        have h5 : HasDerivAt (fun s => s ^ 5 / 5) (t ^ 4) t := by
+          refine ((hasDerivAt_pow 5 t).div_const 5).congr_deriv ?_; push_cast; ring
+        have h7 : HasDerivAt (fun s => s ^ 7 / 7) (t ^ 6) t := by
+          refine ((hasDerivAt_pow 7 t).div_const 7).congr_deriv ?_; push_cast; ring
+        exact (((hasDerivAt_id t).add h3).add h5).add h7
+      exact (hsum.add hd9).const_mul 2
+    refine (hd_poly.sub hd_log).congr_deriv ?_
+    have hne : 1 - t ^ 2 ≠ 0 := h1s.ne'
+    field_simp [hne]
+    ring
+  have hmono : MonotoneOn g (Set.Ico 0 1) := by
+    apply monotoneOn_of_deriv_nonneg (convex_Ico 0 1)
+    · intro t ht
+      exact (hderiv t ht).continuousAt.continuousWithinAt
+    · intro t ht
+      rw [interior_Ico] at ht
+      exact (hderiv t ⟨ht.1.le, ht.2⟩).differentiableAt.differentiableWithinAt
+    · intro t ht
+      rw [interior_Ico] at ht
+      have h1s : 0 < 1 - t ^ 2 := by nlinarith [ht.1, ht.2]
+      rw [(hderiv t ⟨ht.1.le, ht.2⟩).deriv]
+      positivity
+  have hge := hmono (Set.mem_Ico.mpr ⟨le_rfl, zero_lt_one⟩) (Set.mem_Ico.mpr ⟨hu0, hu1⟩) hu0
+  dsimp only [g] at hge hg0
+  linarith
+
+def logUBNum (a b : Nat) : Nat :=
+  let d := b * b - a * a
+  let b2 := b * b
+  let b4 := b2 * b2
+  let b6 := b4 * b2
+  let a2 := a * a
+  let a3 := a2 * a
+  let a5 := a3 * a2
+  let a7 := a5 * a2
+  let a9 := a7 * a2
+  315 * a * b6 * d + 105 * a3 * b4 * d + 63 * a5 * b2 * d + 45 * a7 * d + 35 * a9
+
+def logUBDen (a b : Nat) : Nat :=
+  let b2 := b * b
+  let b7 := b2 * b2 * b2 * b
+  315 * b7 * (b2 - a * a)
+
+def checkLogUB (m e S c : Nat) : Bool :=
+  let p := 1 <<< e
+  if p ≤ m && m < 2 * p then
+    let a := m - p
+    let b := m + p
+    let num := logUBNum a b
+    let den := logUBDen a b
+    decide (S * (20000000000 * num + e * 6931471808 * den) ≤ c * 10000000000 * den)
+  else
+    false
+
+lemma log_nat_le_scaled {m e S c : Nat} (hS : 0 < S) (hchk : checkLogUB m e S c = true) :
+    (S : ℝ) * Real.log (m : ℝ) ≤ (c : ℝ) := by
+  unfold checkLogUB at hchk
+  simp only [Nat.shiftLeft_eq, Nat.one_mul] at hchk
+  by_cases hrange : (2 ^ e ≤ m && m < 2 * 2 ^ e) = true
+  · rw [if_pos hrange] at hchk
+    have ⟨hge, hlt⟩ := Bool.and_eq_true _ _ |>.mp hrange
+    have hge' : 2 ^ e ≤ m := of_decide_eq_true hge
+    have hineq : S * (20000000000 * logUBNum (m - 2 ^ e) (m + 2 ^ e) +
+        e * 6931471808 * logUBDen (m - 2 ^ e) (m + 2 ^ e)) ≤
+        c * 10000000000 * logUBDen (m - 2 ^ e) (m + 2 ^ e) := of_decide_eq_true hchk
+    set a := m - 2 ^ e
+    set b := m + 2 ^ e
+    have hp_pos : (0 : ℝ) < (2 : ℝ) ^ e := by positivity
+    have hb_pos : (0 : ℝ) < (b : ℝ) := by
+      have : 0 < 2 ^ e := Nat.two_pow_pos e
+      exact_mod_cast (by omega : 0 < b)
+    have hm_pos : (0 : ℝ) < (m : ℝ) := by
+      have : 0 < 2 ^ e := Nat.two_pow_pos e
+      exact_mod_cast (by omega : 0 < m)
+    have ha_lt_b : a < b := by
+      have : 0 < 2 ^ e := Nat.two_pow_pos e
+      omega
+    have ha_cast : (a : ℝ) = (m : ℝ) - (2 : ℝ) ^ e := by
+      have := Nat.cast_sub (R := ℝ) hge'
+      simpa [a] using this
+    have hb_cast : (b : ℝ) = (m : ℝ) + (2 : ℝ) ^ e := by
+      simp [b, Nat.cast_add]
+    have hd_pos : 0 < b * b - a * a := by
+      have : a * a < b * b := Nat.mul_lt_mul_of_lt_of_lt ha_lt_b ha_lt_b
+      omega
+    have hden_pos_nat : 0 < logUBDen a b := by
+      unfold logUBDen
+      have : 0 < b := by omega
+      positivity
+    have hden_pos : (0 : ℝ) < (logUBDen a b : ℝ) := by exact_mod_cast hden_pos_nat
+    set u : ℝ := (a : ℝ) / (b : ℝ)
+    have hu0 : 0 ≤ u := by positivity
+    have hu1 : u < 1 := by
+      rw [div_lt_one hb_pos]
+      exact_mod_cast ha_lt_b
+    have h1s_pos : 0 < 1 - u ^ 2 := by nlinarith
+    have hratio : (1 + u) / (1 - u) = (m : ℝ) / (2 : ℝ) ^ e := by
+      have h1 : 1 + u = (2 * (m : ℝ)) / (b : ℝ) := by
+        simp only [u]; field_simp [hb_pos.ne']; linarith [ha_cast, hb_cast]
+      have h2 : 1 - u = (2 * (2 : ℝ) ^ e) / (b : ℝ) := by
+        simp only [u]; field_simp [hb_pos.ne']; linarith [ha_cast, hb_cast]
+      rw [h1, h2]
+      field_simp [hb_pos.ne', hp_pos.ne']
+    have hlog_split : Real.log (m : ℝ) = Real.log ((1 + u) / (1 - u)) + (e : ℝ) * Real.log 2 := by
+      rw [hratio, Real.log_div hm_pos.ne' hp_pos.ne', Real.log_pow]
+      ring
+    have hnum_eq : u + u ^ 3 / 3 + u ^ 5 / 5 + u ^ 7 / 7 + u ^ 9 / (9 * (1 - u ^ 2)) =
+        (logUBNum a b : ℝ) / (logUBDen a b : ℝ) := by
+      have hd_cast : ((b * b - a * a : Nat) : ℝ) = (b : ℝ) ^ 2 - (a : ℝ) ^ 2 := by
+        have hle : a * a ≤ b * b := Nat.le_of_lt (Nat.mul_lt_mul_of_lt_of_lt ha_lt_b ha_lt_b)
+        rw [Nat.cast_sub hle]; push_cast; ring
+      have hd_ne : (b : ℝ) ^ 2 - (a : ℝ) ^ 2 ≠ 0 := by
+        have : (a : ℝ) < (b : ℝ) := by exact_mod_cast ha_lt_b
+        nlinarith
+      have h1u : 1 - u ^ 2 = ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) / (b : ℝ) ^ 2 := by
+        simp only [u]; field_simp [hb_pos.ne']
+      have hcast_num : (logUBNum a b : ℝ) =
+          315 * (a : ℝ) * (b : ℝ) ^ 6 * ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) +
+          105 * (a : ℝ) ^ 3 * (b : ℝ) ^ 4 * ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) +
+          63 * (a : ℝ) ^ 5 * (b : ℝ) ^ 2 * ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) +
+          45 * (a : ℝ) ^ 7 * ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) +
+          35 * (a : ℝ) ^ 9 := by
+        simp only [logUBNum, Nat.cast_add, Nat.cast_mul, Nat.cast_ofNat, hd_cast]
+        ring
+      have hcast_den : (logUBDen a b : ℝ) =
+          315 * (b : ℝ) ^ 7 * ((b : ℝ) ^ 2 - (a : ℝ) ^ 2) := by
+        simp only [logUBDen, Nat.cast_mul, Nat.cast_ofNat, hd_cast]
+        ring
+      rw [h1u, hcast_num, hcast_den]
+      simp only [u]
+      field_simp [hb_pos.ne', hd_ne]
+      ring
+    have hatanh : Real.log ((1 + u) / (1 - u)) ≤ 2 * ((logUBNum a b : ℝ) / (logUBDen a b : ℝ)) := by
+      have := log_ratio_le_atanh_ub hu0 hu1
+      linarith
+    have hlog2 : Real.log 2 ≤ (6931471808 : ℝ) / 10000000000 := by
+      have := Real.log_two_lt_d9
+      linarith
+    have hineq_r : (S : ℝ) * (20000000000 * (logUBNum a b : ℝ) +
+        (e : ℝ) * 6931471808 * (logUBDen a b : ℝ)) ≤
+        (c : ℝ) * 10000000000 * (logUBDen a b : ℝ) := by
+      exact_mod_cast hineq
+    have hcomb : (S : ℝ) * Real.log (m : ℝ) ≤
+        (S : ℝ) * (2 * ((logUBNum a b : ℝ) / (logUBDen a b : ℝ)) +
+          (e : ℝ) * ((6931471808 : ℝ) / 10000000000)) := by
+      rw [hlog_split]
+      have hS_nn : (0 : ℝ) ≤ (S : ℝ) := by positivity
+      have he_nn : (0 : ℝ) ≤ (e : ℝ) := by positivity
+      exact mul_le_mul_of_nonneg_left (add_le_add hatanh (mul_le_mul_of_nonneg_left hlog2 he_nn)) hS_nn
+    refine hcomb.trans ?_
+    have hd_pos_mul : (0 : ℝ) < 10000000000 * (logUBDen a b : ℝ) := by positivity
+    rw [← mul_le_mul_iff_right₀ hd_pos_mul]
+    calc
+      10000000000 * (logUBDen a b : ℝ) *
+          ((S : ℝ) * (2 * ((logUBNum a b : ℝ) / (logUBDen a b : ℝ)) +
+            (e : ℝ) * ((6931471808 : ℝ) / 10000000000)))
+          = (S : ℝ) * (20000000000 * (logUBNum a b : ℝ) +
+              (e : ℝ) * 6931471808 * (logUBDen a b : ℝ)) := by
+              field_simp [hden_pos.ne']; ring
+      _ ≤ (c : ℝ) * 10000000000 * (logUBDen a b : ℝ) := hineq_r
+      _ = 10000000000 * (logUBDen a b : ℝ) * (c : ℝ) := by ring
+  · rw [if_neg hrange] at hchk
+    exact absurd hchk Bool.false_ne_true
+
+/-! ### 2. `geomMask` bit soundness -/
+
+def geomSum (p : Nat) : Nat → Nat
+  | 0 => 0
+  | q + 1 => 1 + (geomSum p q <<< p)
+
+lemma geomSum_mul (p q : Nat) :
+    geomSum p q * (2 ^ p - 1) = 2 ^ (q * p) - 1 := by
+  induction q with
+  | zero => simp [geomSum]
+  | succ q ih =>
+    simp only [geomSum, Nat.shiftLeft_eq]
+    have h1 : 1 ≤ 2 ^ p := Nat.one_le_two_pow
+    have h2 : 1 ≤ 2 ^ (q * p) := Nat.one_le_two_pow
+    calc
+      (1 + geomSum p q * 2 ^ p) * (2 ^ p - 1)
+          = (2 ^ p - 1) + geomSum p q * (2 ^ p - 1) * 2 ^ p := by ring
+      _ = (2 ^ p - 1) + (2 ^ (q * p) - 1) * 2 ^ p := by rw [ih]
+      _ = 2 ^ ((q + 1) * p) - 1 := by
+          rw [Nat.add_mul, Nat.one_mul, pow_add, Nat.sub_mul, Nat.one_mul]
+          have hle : 2 ^ p ≤ 2 ^ (q * p) * 2 ^ p := Nat.le_mul_of_pos_left _ h2
+          omega
+
+lemma geomDiv_eq_geomSum {p q : Nat} (hp : 0 < p) :
+    ((1 <<< (q * p)) - 1) / ((1 <<< p) - 1) = geomSum p q := by
+  have hd_pos : 0 < 2 ^ p - 1 := by
+    have : 2 ≤ 2 ^ p := by
+      calc 2 = 2 ^ 1 := by norm_num
+        _ ≤ 2 ^ p := Nat.pow_le_pow_right (by norm_num) hp
+    omega
+  rw [Nat.shiftLeft_eq, Nat.shiftLeft_eq, Nat.one_mul, Nat.one_mul, ← geomSum_mul p q]
+  exact Nat.mul_div_cancel _ hd_pos
+
+lemma one_add_even_eq_or (m : Nat) : 1 + 2 * m = 1 ||| (2 * m) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  cases i with
+  | zero => simp [Nat.testBit_zero, Nat.add_mod]
+  | succ i =>
+    have h1 : (1 + 2 * m) / 2 = m := by omega
+    have h2 : 2 * m / 2 = m := by omega
+    rw [Nat.testBit_or, Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ, h1, h2]
+    have h1z : (1 / 2 : Nat).testBit i = false := by simp
+    rw [h1z, Bool.false_or]
+
+lemma testBit_geomSum {p q j : Nat} (hp : 0 < p) (h : (geomSum p q).testBit j = true) :
+    j % p = 0 := by
+  induction q generalizing j with
+  | zero => simp [geomSum] at h
+  | succ q ih =>
+    have hp' : 2 ^ p = 2 * 2 ^ (p - 1) := by
+      conv_lhs => rw [← Nat.sub_add_cancel hp, pow_succ']
+    have hrew : geomSum p (q + 1) = 1 ||| (geomSum p q <<< p) := by
+      rw [geomSum, Nat.shiftLeft_eq, hp', ← mul_assoc, mul_comm (geomSum p q) 2, mul_assoc]
+      exact one_add_even_eq_or (geomSum p q * 2 ^ (p - 1))
+    rw [hrew, Nat.testBit_or, Nat.testBit_shiftLeft] at h
+    rcases Bool.or_eq_true _ _ |>.mp h with h1 | h2
+    · have hj0 : j = 0 := by
+        cases j with
+        | zero => rfl
+        | succ k => simp [Nat.testBit_succ] at h1
+      simp [hj0]
+    · have ⟨hge, ht⟩ := Bool.and_eq_true _ _ |>.mp h2
+      have hge' : p ≤ j := of_decide_eq_true hge
+      have hm := ih ht
+      have heq : j = (j - p) + p := by omega
+      rw [heq, Nat.add_mod, hm]
+      simp
+
+def geomMask (p r W : Nat) : Nat :=
+  let q := (W + p - 1) / p
+  (((1 <<< (q * p)) - 1) / ((1 <<< p) - 1)) <<< r
+
+lemma dvd_of_testBit_geomMask {p lo W i : Nat} (hp : 0 < p)
+    (h : (geomMask p ((p - lo % p) % p) W).testBit i = true) :
+    p ∣ (lo + i) := by
+  unfold geomMask at h
+  dsimp only at h
+  set r := (p - lo % p) % p
+  rw [geomDiv_eq_geomSum hp, Nat.testBit_shiftLeft] at h
+  have ⟨hge, ht⟩ := Bool.and_eq_true _ _ |>.mp h
+  have hge' : r ≤ i := of_decide_eq_true hge
+  have hm := testBit_geomSum hp ht
+  refine Nat.dvd_of_mod_eq_zero ?_
+  have hr : (lo + r) % p = 0 := by
+    have hlt : lo % p < p := Nat.mod_lt lo hp
+    by_cases h0 : lo % p = 0
+    · simp [r, h0]
+    · have hsub : p - lo % p < p := by omega
+      have hreq : r = p - lo % p := Nat.mod_eq_of_lt hsub
+      rw [hreq, Nat.add_mod, Nat.mod_eq_of_lt hsub]
+      rw [show lo % p + (p - lo % p) = p by omega, Nat.mod_self]
+  have hi : lo + i = (lo + r) + (i - r) := by omega
+  rw [hi, Nat.add_mod, hr, hm]
+  simp
+
+lemma not_prime_of_testBit_geomMask {p lo W i : Nat} (hp : Nat.Prime p)
+    (hlo : p < lo) (h : (geomMask p ((p - lo % p) % p) W).testBit i = true) :
+    ¬ Nat.Prime (lo + i) := by
+  intro hprime
+  have hdvd : p ∣ (lo + i) := dvd_of_testBit_geomMask hp.pos h
+  have hne : p ≠ lo + i := by omega
+  rcases hprime.eq_one_or_self_of_dvd p hdvd with h1 | heq
+  · exact hp.ne_one h1
+  · exact hne heq
+
+def sieveBad (lo W : Nat) (ps : List Nat) : Nat :=
+  ps.foldl (fun acc p => acc ||| geomMask p ((p - lo % p) % p) W) 0
+
+lemma foldl_or_testBit (lo W : Nat) (ps : List Nat) (init i : Nat) :
+    (ps.foldl (fun acc p => acc ||| geomMask p ((p - lo % p) % p) W) init).testBit i = true →
+      init.testBit i = true ∨ ∃ p ∈ ps, (geomMask p ((p - lo % p) % p) W).testBit i = true := by
+  induction ps generalizing init with
+  | nil => intro h; exact Or.inl h
+  | cons p ps ih =>
+    intro h
+    simp only [List.foldl_cons] at h
+    rcases ih _ h with h1 | ⟨q, hq, hbit⟩
+    · rw [Nat.testBit_or] at h1
+      rcases Bool.or_eq_true _ _ |>.mp h1 with hi | hp
+      · exact Or.inl hi
+      · exact Or.inr ⟨p, List.mem_cons_self .., hp⟩
+    · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, hbit⟩
+
+lemma not_prime_of_testBit_sieveBad {lo W i : Nat} {ps : List Nat}
+    (hall : ∀ p ∈ ps, Nat.Prime p ∧ p < lo)
+    (h : (sieveBad lo W ps).testBit i = true) :
+    ¬ Nat.Prime (lo + i) := by
+  unfold sieveBad at h
+  rcases foldl_or_testBit lo W ps 0 i h with h0 | ⟨p, hp, hbit⟩
+  · simp at h0
+  · exact not_prime_of_testBit_geomMask (hall p hp).1 (hall p hp).2 hbit
+
+/-! ### 3. Exact SWAR `pop64` soundness -/
+
+def popCount (x : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (x &&& 1) + popCount (x >>> 1) n
+
+lemma popCount_eq_card (x n : Nat) :
+    popCount x n = ((Finset.range n).filter (fun i => x.testBit i)).card := by
+  induction n generalizing x with
+  | zero => simp [popCount]
+  | succ n ih =>
+    simp only [popCount, ih]
+    rw [Finset.range_add_one', Finset.filter_insert]
+    have hcard : ((Finset.range n).filter (fun i => (x >>> 1).testBit i)).card =
+        (((Finset.range n).map ⟨fun i => i + 1, fun _ _ h => Nat.succ.inj h⟩).filter
+          (fun i => x.testBit i)).card := by
+      rw [Finset.filter_map, Finset.card_map]
+      congr 1; ext i
+      simp only [Finset.mem_filter, Finset.mem_range, Function.comp_apply,
+        Nat.testBit_shiftRight, Nat.add_comm]
+      rfl
+    rw [hcard]
+    have hmem : (0 : Nat) ∉ (Finset.range n).map ⟨fun i => i + 1, fun _ _ h => Nat.succ.inj h⟩ := by
+      simp
+    have hbit0 : x.testBit 0 = true ↔ x &&& 1 = 1 := by
+      simp [Nat.testBit_zero, Nat.and_one_is_mod]
+    by_cases h : x.testBit 0 = true
+    · have ha : x &&& 1 = 1 := hbit0.mp h
+      rw [if_pos h, Finset.card_insert_of_notMem (by simp [hmem]), ha]
+      omega
+    · have ha : x &&& 1 = 0 := by
+        have := Nat.and_one_is_mod x
+        have : x % 2 ≠ 1 := fun hm => h (hbit0.mpr (by omega))
+        omega
+      rw [if_neg h, ha, zero_add]
+
+lemma popCount_add (x a b : Nat) :
+    popCount x (a + b) = popCount x a + popCount (x >>> a) b := by
+  induction a generalizing x with
+  | zero => simp [popCount]
+  | succ a ih =>
+    rw [Nat.succ_add, popCount, popCount, ih (x >>> 1)]
+    have h1 : (x >>> 1) >>> a = x >>> (a + 1) := by
+      rw [Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow,
+        Nat.div_div_eq_div_mul, ← pow_add, Nat.add_comm]
+    rw [h1]
+    omega
+
+lemma popCount_mod_pow (x n : Nat) :
+    popCount (x % 2 ^ n) n = popCount x n := by
+  rw [popCount_eq_card, popCount_eq_card]
+  congr 1; ext i; simp only [Finset.mem_filter, Finset.mem_range]
+  constructor <;> rintro ⟨hi, hb⟩ <;> refine ⟨hi, ?_⟩
+  · rwa [Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and] at hb
+  · rwa [Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and]
+
+def pop8Swar (b : Nat) : Nat :=
+  let c1 := b - ((b >>> 1) &&& 0x55)
+  let c2 := (c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33)
+  (c2 + (c2 >>> 4)) &&& 0x0f
+
+lemma pop2_swar (a : Nat) (ha : a < 4) :
+    a - ((a >>> 1) &&& 1) = popCount a 2 := by
+  interval_cases a <;> rfl
+
+lemma pop8Swar_eq_popCount (b : Nat) (hb : b < 256) :
+    pop8Swar b = popCount b 8 := by
+  have hcheck : (List.range 256).all (fun n => pop8Swar n == popCount n 8) = true := by
+    decide +kernel
+  have hmem : b ∈ List.range 256 := List.mem_range.mpr hb
+  exact eq_of_beq (List.all_eq_true.mp hcheck b hmem)
+
+lemma pop8Swar_le_eight (b : Nat) (hb : b < 256) :
+    pop8Swar b ≤ 8 := by
+  rw [pop8Swar_eq_popCount b hb, popCount_eq_card]
+  exact (Finset.card_filter_le _ _).trans (by simp)
+
+lemma testBit_add_mul_pow (a b k i : Nat) (ha : a < 2 ^ k) :
+    (a + 2 ^ k * b).testBit i = if i < k then a.testBit i else b.testBit (i - k) := by
+  by_cases h : i < k
+  · rw [if_pos h]
+    have hsplit : (a + 2 ^ k * b) / 2 ^ i = a / 2 ^ i + 2 ^ (k - i) * b := by
+      have hk : 2 ^ k = 2 ^ i * 2 ^ (k - i) := by rw [← pow_add, Nat.add_sub_of_le (le_of_lt h)]
+      rw [hk, mul_assoc, Nat.add_mul_div_left _ _ (Nat.two_pow_pos i)]
+    have hmod2 : 2 ^ (k - i) * b % 2 = 0 := by
+      have hd : 2 ∣ 2 ^ (k - i) := dvd_pow_self 2 (by omega)
+      exact Nat.mod_eq_zero_of_dvd (dvd_mul_of_dvd_left hd b)
+    simp only [Nat.testBit_eq_decide_div_mod_eq, hsplit, Nat.add_mod, hmod2, add_zero, Nat.mod_mod]
+  · rw [if_neg h]
+    have hle : k ≤ i := Nat.le_of_not_lt h
+    have hi : 2 ^ i = 2 ^ k * 2 ^ (i - k) := by rw [← pow_add, Nat.add_sub_of_le hle]
+    have hsplit : (a + 2 ^ k * b) / 2 ^ i = b / 2 ^ (i - k) := by
+      rw [hi, ← Nat.div_div_eq_div_mul, Nat.add_mul_div_left _ _ (Nat.two_pow_pos k),
+        Nat.div_eq_of_lt ha, zero_add]
+    simp only [Nat.testBit_eq_decide_div_mod_eq, hsplit]
+
+lemma byte_and (lo hi mlo mhi : Nat) (hlo : lo < 256) (hmlo : mlo < 256) :
+    (lo + 256 * hi) &&& (mlo + 256 * mhi) = (lo &&& mlo) + 256 * (hi &&& mhi) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and]
+  have hlt_and : (lo &&& mlo) < 256 := lt_of_le_of_lt Nat.and_le_left hlo
+  rw [show (256 : Nat) = 2 ^ 8 by norm_num,
+      testBit_add_mul_pow lo hi 8 i (by norm_num; exact hlo),
+      testBit_add_mul_pow mlo mhi 8 i (by norm_num; exact hmlo),
+      testBit_add_mul_pow (lo &&& mlo) (hi &&& mhi) 8 i (by norm_num; exact hlt_and)]
+  split_ifs <;> rw [Nat.testBit_and]
+
+lemma byte_c1 (lo hi mhi : Nat) (hlo : lo < 256) :
+    (lo + 256 * hi) - (((lo + 256 * hi) >>> 1) &&& (0x55 + 256 * mhi)) =
+    (lo - ((lo >>> 1) &&& 0x55)) + 256 * (hi - ((hi >>> 1) &&& mhi)) := by
+  have hsh : ((lo + 256 * hi) >>> 1) &&& (0x55 + 256 * mhi) =
+      ((lo >>> 1) &&& 0x55) + 256 * ((hi >>> 1) &&& mhi) := by
+    have hdiv : (lo + 256 * hi) >>> 1 = (lo / 2 + 128 * (hi % 2)) + 256 * (hi / 2) := by
+      rw [Nat.shiftRight_eq_div_pow]; norm_num; omega
+    have hlt_lo : lo / 2 + 128 * (hi % 2) < 256 := by omega
+    rw [hdiv, byte_and _ _ 0x55 mhi hlt_lo (by norm_num)]
+    have hbit7 : ((lo / 2 + 128 * (hi % 2)) &&& 0x55) = ((lo / 2) &&& 0x55) := by
+      apply Nat.eq_of_testBit_eq; intro i
+      rw [Nat.testBit_and, Nat.testBit_and]
+      by_cases hi7 : i < 7
+      · rw [show (128 : Nat) = 2 ^ 7 by norm_num,
+            testBit_add_mul_pow (lo / 2) (hi % 2) 7 i (by norm_num; omega), if_pos hi7]
+      · have : (0x55 : Nat).testBit i = false := by
+          rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le (by norm_num : (0x55 : Nat) < 2 ^ 7)
+            (Nat.pow_le_pow_right (by norm_num) (by omega)))]
+        simp [this]
+    rw [hbit7, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
+  rw [hsh]
+  have hle_lo : ((lo >>> 1) &&& 0x55) ≤ lo :=
+    le_trans Nat.and_le_left (by rw [Nat.shiftRight_eq_div_pow]; exact Nat.div_le_self _ _)
+  have hle_hi : ((hi >>> 1) &&& mhi) ≤ hi :=
+    le_trans Nat.and_le_left (by rw [Nat.shiftRight_eq_div_pow]; exact Nat.div_le_self _ _)
+  omega
+
+lemma byte_c2 (lo hi mhi : Nat) (hlo : lo < 256) :
+    (((lo + 256 * hi) &&& (0x33 + 256 * mhi)) + (((lo + 256 * hi) >>> 2) &&& (0x33 + 256 * mhi))) =
+    ((lo &&& 0x33) + ((lo >>> 2) &&& 0x33)) + 256 * ((hi &&& mhi) + ((hi >>> 2) &&& mhi)) := by
+  have ha : (lo + 256 * hi) &&& (0x33 + 256 * mhi) = (lo &&& 0x33) + 256 * (hi &&& mhi) :=
+    byte_and lo hi 0x33 mhi hlo (by norm_num)
+  have hsh : ((lo + 256 * hi) >>> 2) &&& (0x33 + 256 * mhi) =
+      ((lo >>> 2) &&& 0x33) + 256 * ((hi >>> 2) &&& mhi) := by
+    have hdiv : (lo + 256 * hi) >>> 2 = (lo / 4 + 64 * (hi % 4)) + 256 * (hi / 4) := by
+      rw [Nat.shiftRight_eq_div_pow]; norm_num; omega
+    have hlt_lo : lo / 4 + 64 * (hi % 4) < 256 := by omega
+    rw [hdiv, byte_and _ _ 0x33 mhi hlt_lo (by norm_num)]
+    have hbit6 : ((lo / 4 + 64 * (hi % 4)) &&& 0x33) = ((lo / 4) &&& 0x33) := by
+      apply Nat.eq_of_testBit_eq; intro i
+      rw [Nat.testBit_and, Nat.testBit_and]
+      by_cases hi6 : i < 6
+      · rw [show (64 : Nat) = 2 ^ 6 by norm_num,
+            testBit_add_mul_pow (lo / 4) (hi % 4) 6 i (by norm_num; omega), if_pos hi6]
+      · have : (0x33 : Nat).testBit i = false := by
+          rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le (by norm_num : (0x33 : Nat) < 2 ^ 6)
+            (Nat.pow_le_pow_right (by norm_num) (by omega)))]
+        simp [this]
+    rw [hbit6, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
+  rw [ha, hsh]
+  omega
+
+lemma byte_c3 (lo hi mhi : Nat) (hlo_nib : lo % 16 ≤ 4 ∧ lo / 16 ≤ 4) (hhi_nib : hi % 16 ≤ 4) :
+    ((lo + 256 * hi) + ((lo + 256 * hi) >>> 4)) &&& (0x0f + 256 * mhi) =
+    ((lo + (lo >>> 4)) &&& 0x0f) + 256 * ((hi + (hi >>> 4)) &&& mhi) := by
+  have hdiv : (lo + 256 * hi) >>> 4 = (lo / 16 + 16 * (hi % 16)) + 256 * (hi / 16) := by
+    rw [Nat.shiftRight_eq_div_pow]; norm_num; omega
+  rw [hdiv]
+  have hlo_eq : lo + 256 * hi + (lo / 16 + 16 * (hi % 16) + 256 * (hi / 16)) =
+      (lo + lo / 16 + 16 * (hi % 16)) + 256 * (hi + hi / 16) := by omega
+  have hlow_lt : lo + lo / 16 + 16 * (hi % 16) < 256 := by omega
+  rw [hlo_eq, byte_and _ _ 0x0f mhi hlow_lt (by norm_num)]
+  have hlow_and : (lo + lo / 16 + 16 * (hi % 16)) &&& 0x0f = (lo + lo / 16) &&& 0x0f := by
+    rw [show (0x0f : Nat) = 2 ^ 4 - 1 by norm_num,
+        Nat.and_two_pow_sub_one_eq_mod, Nat.and_two_pow_sub_one_eq_mod]
+    omega
+  rw [hlow_and, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
+
+def pop64 (x : Nat) : Nat :=
+  let x0 := x &&& 0xffffffffffffffff
+  let c1 := x0 - ((x0 >>> 1) &&& 0x5555555555555555)
+  let c2 := (c1 &&& 0x3333333333333333) + ((c1 >>> 2) &&& 0x3333333333333333)
+  let c3 := (c2 + (c2 >>> 4)) &&& 0x0f0f0f0f0f0f0f0f
+  ((c3 * 0x0101010101010101) >>> 56) &&& 0xff
+
+lemma pop64_eq_popCount (x : Nat) : pop64 x = popCount x 64 := by
+  set b0 := x % 256
+  set b1 := (x / 256) % 256
+  set b2 := (x / 256 ^ 2) % 256
+  set b3 := (x / 256 ^ 3) % 256
+  set b4 := (x / 256 ^ 4) % 256
+  set b5 := (x / 256 ^ 5) % 256
+  set b6 := (x / 256 ^ 6) % 256
+  set b7 := (x / 256 ^ 7) % 256
+  have hb0 : b0 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb1 : b1 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb2 : b2 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb3 : b3 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb4 : b4 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb5 : b5 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb6 : b6 < 256 := Nat.mod_lt _ (by norm_num)
+  have hb7 : b7 < 256 := Nat.mod_lt _ (by norm_num)
+  have hpop_split : popCount x 64 =
+      popCount b0 8 + popCount b1 8 + popCount b2 8 + popCount b3 8 +
+      popCount b4 8 + popCount b5 8 + popCount b6 8 + popCount b7 8 := by
+    have hsplit : ∀ a, popCount x (8 + a) = popCount (x % 256) 8 + popCount (x >>> 8) a := by
+      intro a; rw [popCount_add, ← popCount_mod_pow x 8]; norm_num
+    rw [show (64 : Nat) = 8 + 56 by rfl, hsplit,
+      show (56 : Nat) = 8 + 48 by rfl, popCount_add,
+      show (48 : Nat) = 8 + 40 by rfl, popCount_add,
+      show (40 : Nat) = 8 + 32 by rfl, popCount_add,
+      show (32 : Nat) = 8 + 24 by rfl, popCount_add,
+      show (24 : Nat) = 8 + 16 by rfl, popCount_add,
+      show (16 : Nat) = 8 + 8 by rfl, popCount_add]
+    simp only [Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul]
+    rw [← popCount_mod_pow (x / 2 ^ 8) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8)) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8 * 2 ^ 8)) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8)) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8)) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8)) 8,
+        ← popCount_mod_pow (x / (2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8 * 2 ^ 8)) 8]
+    simp only [show (2 : Nat) ^ 8 = 256 by norm_num, b0, b1, b2, b3, b4, b5, b6, b7]
+    norm_num
+    omega
+  rw [hpop_split, ← pop8Swar_eq_popCount b0 hb0, ← pop8Swar_eq_popCount b1 hb1,
+      ← pop8Swar_eq_popCount b2 hb2, ← pop8Swar_eq_popCount b3 hb3,
+      ← pop8Swar_eq_popCount b4 hb4, ← pop8Swar_eq_popCount b5 hb5,
+      ← pop8Swar_eq_popCount b6 hb6, ← pop8Swar_eq_popCount b7 hb7]
+  have hx_eq : x &&& 0xffffffffffffffff =
+      b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))) := by
+    rw [show (0xffffffffffffffff : Nat) = 2 ^ 64 - 1 by norm_num, Nat.and_two_pow_sub_one_eq_mod]
+    simp only [b0, b1, b2, b3, b4, b5, b6, b7]
+    omega
+  have hc1_lt : ∀ a, a < 256 → a - ((a >>> 1) &&& 0x55) < 256 := fun a ha => by omega
+  have hc2_lt : ∀ a, a < 256 →
+      let c1 := a - ((a >>> 1) &&& 0x55)
+      (c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33) < 256 := by
+    intro a ha
+    have h : (List.range 256).all (fun n =>
+      let c1 := n - ((n >>> 1) &&& 0x55)
+      decide ((c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33) < 256)) = true := by decide +kernel
+    exact of_decide_eq_true (List.all_eq_true.mp h a (List.mem_range.mpr ha))
+  have hc2_nib : ∀ a, a < 256 →
+      let c1 := a - ((a >>> 1) &&& 0x55)
+      let c2 := (c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33)
+      c2 % 16 ≤ 4 ∧ c2 / 16 ≤ 4 := by
+    intro a ha
+    have h : (List.range 256).all (fun n =>
+      let c1 := n - ((n >>> 1) &&& 0x55)
+      let c2 := (c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33)
+      decide (c2 % 16 ≤ 4 ∧ c2 / 16 ≤ 4)) = true := by decide +kernel
+    exact of_decide_eq_true (List.all_eq_true.mp h a (List.mem_range.mpr ha))
+  have hc2_hi_nib : ∀ (a hi : Nat), a < 256 →
+      let c1 := a - ((a >>> 1) &&& 0x55)
+      let c2 := (c1 &&& 0x33) + ((c1 >>> 2) &&& 0x33)
+      (c2 + 256 * hi) % 16 ≤ 4 := by
+    intro a hi ha
+    have := (hc2_nib a ha).1
+    omega
+  unfold pop64
+  dsimp only
+  rw [hx_eq]
+  -- Peel byte_c1, byte_c2, byte_c3 across all 8 bytes
+  rw [byte_c1 b0 _ 0x55555555555555 hb0,
+      byte_c1 b1 _ 0x555555555555 hb1,
+      byte_c1 b2 _ 0x5555555555 hb2,
+      byte_c1 b3 _ 0x55555555 hb3,
+      byte_c1 b4 _ 0x555555 hb4,
+      byte_c1 b5 _ 0x5555 hb5,
+      byte_c1 b6 _ 0x55 hb6]
+  rw [show (0x3333333333333333 : Nat) = 0x33 + 256 * 0x33333333333333 by norm_num,
+      byte_c2 _ _ 0x33333333333333 (hc1_lt b0 hb0),
+      show (0x33333333333333 : Nat) = 0x33 + 256 * 0x333333333333 by norm_num,
+      byte_c2 _ _ 0x333333333333 (hc1_lt b1 hb1),
+      show (0x333333333333 : Nat) = 0x33 + 256 * 0x3333333333 by norm_num,
+      byte_c2 _ _ 0x3333333333 (hc1_lt b2 hb2),
+      show (0x3333333333 : Nat) = 0x33 + 256 * 0x33333333 by norm_num,
+      byte_c2 _ _ 0x33333333 (hc1_lt b3 hb3),
+      show (0x33333333 : Nat) = 0x33 + 256 * 0x333333 by norm_num,
+      byte_c2 _ _ 0x333333 (hc1_lt b4 hb4),
+      show (0x333333 : Nat) = 0x33 + 256 * 0x3333 by norm_num,
+      byte_c2 _ _ 0x3333 (hc1_lt b5 hb5),
+      show (0x3333 : Nat) = 0x33 + 256 * 0x33 by norm_num,
+      byte_c2 _ _ 0x33 (hc1_lt b6 hb6)]
+  rw [show (0x0f0f0f0f0f0f0f0f : Nat) = 0x0f + 256 * 0x0f0f0f0f0f0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f0f0f0f0f0f (hc2_nib b0 hb0) (hc2_hi_nib b1 _ hb1),
+      show (0x0f0f0f0f0f0f0f : Nat) = 0x0f + 256 * 0x0f0f0f0f0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f0f0f0f0f (hc2_nib b1 hb1) (hc2_hi_nib b2 _ hb2),
+      show (0x0f0f0f0f0f0f : Nat) = 0x0f + 256 * 0x0f0f0f0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f0f0f0f (hc2_nib b2 hb2) (hc2_hi_nib b3 _ hb3),
+      show (0x0f0f0f0f0f : Nat) = 0x0f + 256 * 0x0f0f0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f0f0f (hc2_nib b3 hb3) (hc2_hi_nib b4 _ hb4),
+      show (0x0f0f0f0f : Nat) = 0x0f + 256 * 0x0f0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f0f (hc2_nib b4 hb4) (hc2_hi_nib b5 _ hb5),
+      show (0x0f0f0f : Nat) = 0x0f + 256 * 0x0f0f by norm_num,
+      byte_c3 _ _ 0x0f0f (hc2_nib b5 hb5) (hc2_hi_nib b6 _ hb6),
+      show (0x0f0f : Nat) = 0x0f + 256 * 0x0f by norm_num,
+      byte_c3 _ _ 0x0f (hc2_nib b6 hb6) (hc2_nib b7 hb7).1]
+  have hp_fold : ∀ a,
+      ((a - ((a >>> 1) &&& 0x55) &&& 0x33) + ((a - ((a >>> 1) &&& 0x55)) >>> 2 &&& 0x33) +
+        ((a - ((a >>> 1) &&& 0x55) &&& 0x33) + ((a - ((a >>> 1) &&& 0x55)) >>> 2 &&& 0x33)) >>> 4) &&& 0x0f =
+      pop8Swar a := fun _ => rfl
+  simp only [hp_fold]
+  have hd0 : pop8Swar b0 ≤ 8 := pop8Swar_le_eight b0 hb0
+  have hd1 : pop8Swar b1 ≤ 8 := pop8Swar_le_eight b1 hb1
+  have hd2 : pop8Swar b2 ≤ 8 := pop8Swar_le_eight b2 hb2
+  have hd3 : pop8Swar b3 ≤ 8 := pop8Swar_le_eight b3 hb3
+  have hd4 : pop8Swar b4 ≤ 8 := pop8Swar_le_eight b4 hb4
+  have hd5 : pop8Swar b5 ≤ 8 := pop8Swar_le_eight b5 hb5
+  have hd6 : pop8Swar b6 ≤ 8 := pop8Swar_le_eight b6 hb6
+  have hd7 : pop8Swar b7 ≤ 8 := pop8Swar_le_eight b7 hb7
+  have hmul_sum : ∀ (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      d0 ≤ 8 → d1 ≤ 8 → d2 ≤ 8 → d3 ≤ 8 → d4 ≤ 8 → d5 ≤ 8 → d6 ≤ 8 → d7 ≤ 8 →
+      ((d0 + 256 * (d1 + 256 * (d2 + 256 * (d3 + 256 * (d4 + 256 * (d5 + 256 * (d6 + 256 * d7))))))) *
+        0x0101010101010101) / 2 ^ 56 % 256 =
+      d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7 := by
+    intro d0 d1 d2 d3 d4 d5 d6 d7 h0 h1 h2 h3 h4 h5 h6 h7
+    set s := d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7
+    set lo :=
+      d0 +
+      256 * (d0 + d1) +
+      256 ^ 2 * (d0 + d1 + d2) +
+      256 ^ 3 * (d0 + d1 + d2 + d3) +
+      256 ^ 4 * (d0 + d1 + d2 + d3 + d4) +
+      256 ^ 5 * (d0 + d1 + d2 + d3 + d4 + d5) +
+      256 ^ 6 * (d0 + d1 + d2 + d3 + d4 + d5 + d6)
+    set hi :=
+      (d1 + d2 + d3 + d4 + d5 + d6 + d7) +
+      256 * (d2 + d3 + d4 + d5 + d6 + d7) +
+      256 ^ 2 * (d3 + d4 + d5 + d6 + d7) +
+      256 ^ 3 * (d4 + d5 + d6 + d7) +
+      256 ^ 4 * (d5 + d6 + d7) +
+      256 ^ 5 * (d6 + d7) +
+      256 ^ 6 * d7
+    have heq :
+        (d0 + 256 * (d1 + 256 * (d2 + 256 * (d3 + 256 * (d4 + 256 * (d5 + 256 * (d6 + 256 * d7))))))) *
+          0x0101010101010101 = lo + 2 ^ 56 * (s + 256 * hi) := by
+      simp only [lo, s, hi]; ring
+    have hlo_lt : lo < 2 ^ 56 := by simp only [lo]; omega
+    have hs_lt : s < 256 := by simp only [s]; omega
+    rw [heq, Nat.add_mul_div_left _ _ (Nat.two_pow_pos 56), Nat.div_eq_of_lt hlo_lt, zero_add,
+        Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hs_lt]
+  rw [show (0xff : Nat) = 2 ^ 8 - 1 by norm_num, Nat.and_two_pow_sub_one_eq_mod,
+      Nat.shiftRight_eq_div_pow]
+  exact hmul_sum _ _ _ _ _ _ _ _ hd0 hd1 hd2 hd3 hd4 hd5 hd6 hd7

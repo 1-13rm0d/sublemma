@@ -278,41 +278,41 @@ type MDResult struct {
 	Base   float64 `json:"base"`
 }
 
-// EvalMD computes the nested-collision count M_d(a, eps) for positive int64
-// weights a, integer perturbations eps, and positive shift d:
-// M_d = #{s achieved : s+d achieved and R_s & L_{s+d} == 0},
-// requiring every achieved level F_s = {T : a(T) = s} to have a unique
-// eps-minimum L_s and a unique eps-maximum R_s (interior ties are allowed).
-func EvalMD(a, eps []int64, d int64) (MDResult, error) {
+type levelExt struct {
+	s          int64
+	minM, maxM uint32
+}
+
+// buildLevelExts validates positive int64 weights a and int64 perturbations eps
+// (with strict overflow checks) and returns sorted achieved levels requiring
+// unique eps-minimum L_s and unique eps-maximum R_s per level (interior ties allowed).
+func buildLevelExts(a, eps []int64) ([]levelExt, error) {
 	h := len(a)
 	if h < 1 || h > MaxAmpDim {
-		return MDResult{}, fmt.Errorf("dimension h=%d out of range [1, %d]", h, MaxAmpDim)
+		return nil, fmt.Errorf("dimension h=%d out of range [1, %d]", h, MaxAmpDim)
 	}
 	if len(eps) != h {
-		return MDResult{}, fmt.Errorf("length mismatch: len(a)=%d != len(eps)=%d", h, len(eps))
-	}
-	if d <= 0 {
-		return MDResult{}, fmt.Errorf("shift d=%d must be strictly positive", d)
+		return nil, fmt.Errorf("length mismatch: len(a)=%d != len(eps)=%d", h, len(eps))
 	}
 	var sumA, sumPosE, sumNegE int64
 	for i := 0; i < h; i++ {
 		if a[i] <= 0 {
-			return MDResult{}, fmt.Errorf("a[%d]=%d must be strictly positive", i, a[i])
+			return nil, fmt.Errorf("a[%d]=%d must be strictly positive", i, a[i])
 		}
 		var err error
 		sumA, err = checkedAdd64(sumA, a[i])
 		if err != nil {
-			return MDResult{}, fmt.Errorf("sum(a) overflows int64: %w", err)
+			return nil, fmt.Errorf("sum(a) overflows int64: %w", err)
 		}
 		if eps[i] >= 0 {
 			sumPosE, err = checkedAdd64(sumPosE, eps[i])
 			if err != nil {
-				return MDResult{}, fmt.Errorf("sum of positive eps overflows int64: %w", err)
+				return nil, fmt.Errorf("sum of positive eps overflows int64: %w", err)
 			}
 		} else {
 			sumNegE, err = checkedAdd64(sumNegE, eps[i])
 			if err != nil {
-				return MDResult{}, fmt.Errorf("sum of negative eps overflows int64: %w", err)
+				return nil, fmt.Errorf("sum of negative eps overflows int64: %w", err)
 			}
 		}
 	}
@@ -343,10 +343,6 @@ func EvalMD(a, eps []int64, d int64) (MDResult, error) {
 		return triples[i].se < triples[j].se
 	})
 
-	type levelExt struct {
-		s          int64
-		minM, maxM uint32
-	}
 	levels := make([]levelExt, 0, n)
 	idx := 0
 	for idx < n {
@@ -358,10 +354,10 @@ func EvalMD(a, eps []int64, d int64) (MDResult, error) {
 		}
 		if idx-start > 1 {
 			if triples[start].se == triples[start+1].se {
-				return MDResult{}, fmt.Errorf("non-unique minimum eps=%d on level s=%d", triples[start].se, sa)
+				return nil, fmt.Errorf("non-unique minimum eps=%d on level s=%d", triples[start].se, sa)
 			}
 			if triples[idx-1].se == triples[idx-2].se {
-				return MDResult{}, fmt.Errorf("non-unique maximum eps=%d on level s=%d", triples[idx-1].se, sa)
+				return nil, fmt.Errorf("non-unique maximum eps=%d on level s=%d", triples[idx-1].se, sa)
 			}
 		}
 		levels = append(levels, levelExt{
@@ -370,14 +366,19 @@ func EvalMD(a, eps []int64, d int64) (MDResult, error) {
 			maxM: triples[idx-1].mask,
 		})
 	}
+	return levels, nil
+}
 
+// countShiftDisjoint counts achieved levels s such that s+d is achieved and R_s & L_{s+d} == 0.
+// Works for both positive and negative int64 shifts d.
+func countShiftDisjoint(levels []levelExt, d int64) int {
 	md := 0
-	p, q := 0, 0
 	ln := len(levels)
-	for p < ln && q < ln {
+	q := 0
+	for p := 0; p < ln; p++ {
 		target, err := checkedAdd64(levels[p].s, d)
 		if err != nil {
-			break
+			continue
 		}
 		for q < ln && levels[q].s < target {
 			q++
@@ -385,15 +386,127 @@ func EvalMD(a, eps []int64, d int64) (MDResult, error) {
 		if q < ln && levels[q].s == target && (levels[p].maxM&levels[q].minM) == 0 {
 			md++
 		}
-		p++
 	}
+	return md
+}
 
+// EvalMD computes the nested-collision count M_d(a, eps) for positive int64
+// weights a, integer perturbations eps, and positive shift d:
+// M_d = #{s achieved : s+d achieved and R_s & L_{s+d} == 0},
+// requiring every achieved level F_s = {T : a(T) = s} to have a unique
+// eps-minimum L_s and a unique eps-maximum R_s (interior ties are allowed).
+func EvalMD(a, eps []int64, d int64) (MDResult, error) {
+	if d <= 0 {
+		return MDResult{}, fmt.Errorf("shift d=%d must be strictly positive", d)
+	}
+	levels, err := buildLevelExts(a, eps)
+	if err != nil {
+		return MDResult{}, err
+	}
+	md := countShiftDisjoint(levels, d)
+	h := len(a)
 	return MDResult{
 		H:      h,
 		D:      d,
-		Levels: ln,
+		Levels: len(levels),
 		MD:     md,
 		Base:   math.Pow(float64(md), 1.0/float64(h)),
+	}, nil
+}
+
+// PairShiftResult holds the verified output of EvalPairShift.
+type PairShiftResult struct {
+	H              int     `json:"h"`
+	C              int64   `json:"c"`
+	Levels         int     `json:"levels"`
+	MNegC          int     `json:"M_neg_c"`
+	MPosC1         int     `json:"M_c_plus_1"`
+	PairShiftTotal int     `json:"total"`
+	Base           float64 `json:"base"`
+}
+
+// EvalPairShift computes M_{-c}(a, eps) + M_{c+1}(a, eps) in exact int64 arithmetic.
+func EvalPairShift(a, eps []int64, c int64) (PairShiftResult, error) {
+	if c <= 0 {
+		return PairShiftResult{}, fmt.Errorf("shift c=%d must be strictly positive", c)
+	}
+	c1, err := checkedAdd64(c, 1)
+	if err != nil {
+		return PairShiftResult{}, fmt.Errorf("c+1 overflows int64: %w", err)
+	}
+	levels, err := buildLevelExts(a, eps)
+	if err != nil {
+		return PairShiftResult{}, err
+	}
+	mNeg := countShiftDisjoint(levels, -c)
+	mPos := countShiftDisjoint(levels, c1)
+	total := mNeg + mPos
+	h := len(a)
+	return PairShiftResult{
+		H:              h,
+		C:              c,
+		Levels:         len(levels),
+		MNegC:          mNeg,
+		MPosC1:         mPos,
+		PairShiftTotal: total,
+		Base:           math.Pow(float64(total), 1.0/float64(h)),
+	}, nil
+}
+
+// CyclicCountResult holds the verified output of EvalCyclicCount.
+type CyclicCountResult struct {
+	H        int     `json:"h"`
+	M        int64   `json:"m"`
+	R        int64   `json:"r"`
+	Levels   int     `json:"levels"`
+	Complete bool    `json:"complete"`
+	C        int     `json:"C_m_r"`
+	Base     float64 `json:"base"`
+}
+
+// EvalCyclicCount computes the asymmetric cyclic modular-collision count
+// C_{m,r}(a, eps) = #{0 <= u < m : R_u & L_{(u+r) mod m} == 0}
+// requiring all achieved level sums to lie in [0, m-1] with unique level extrema.
+func EvalCyclicCount(a, eps []int64, m, r int64) (CyclicCountResult, error) {
+	if m <= 0 {
+		return CyclicCountResult{}, fmt.Errorf("modulus m=%d must be strictly positive", m)
+	}
+	if r < 0 || r >= m {
+		return CyclicCountResult{}, fmt.Errorf("shift r=%d out of range [0, %d)", r, m)
+	}
+	levels, err := buildLevelExts(a, eps)
+	if err != nil {
+		return CyclicCountResult{}, err
+	}
+	byResidue := make(map[int64]levelExt, len(levels))
+	for _, lv := range levels {
+		if lv.s < 0 || lv.s >= m {
+			return CyclicCountResult{}, fmt.Errorf("achieved level s=%d out of residue range [0, %d)", lv.s, m)
+		}
+		byResidue[lv.s] = lv
+	}
+	count := 0
+	for _, lv := range levels {
+		u := lv.s
+		var target int64
+		if u >= m-r {
+			target = u - (m - r)
+		} else {
+			target = u + r
+		}
+		if rhs, ok := byResidue[target]; ok && (lv.maxM&rhs.minM) == 0 {
+			count++
+		}
+	}
+	h := len(a)
+	return CyclicCountResult{
+		H:        h,
+		M:        m,
+		R:        r,
+		Levels:   len(levels),
+		Complete: int64(len(levels)) == m,
+		C:        count,
+		Base:     math.Pow(float64(count), 1.0/float64(h)),
 	}, nil
 }
 

@@ -357,3 +357,96 @@ func TestEvalMDWitnessesAndNegativeControls(t *testing.T) {
 		}
 	}
 }
+
+func TestEvalPairShiftAndCyclic(t *testing.T) {
+	// a = [1, 2, 4] achieves every level s in [0, 7] uniquely with mask == s.
+	a := []int64{1, 2, 4}
+	eps := []int64{1, 2, 4}
+
+	// For c = 2:
+	// M_{-2}: s in [2..7] with (s & (s-2)) == 0 -> s=2 (2&0=0), s=3 (3&1=1), s=4 (4&2=0), s=5 (5&3=1), s=6 (6&4=4), s=7 (7&5=5) => 2.
+	// M_{+3}: s in [0..4] with (s & (s+3)) == 0 -> s=0 (0&3=0), s=1 (1&4=0), s=2 (2&5=0), s=3 (3&6=2), s=4 (4&7=4) => 3.
+	ps, err := EvalPairShift(a, eps, 2)
+	if err != nil {
+		t.Fatalf("EvalPairShift: %v", err)
+	}
+	if ps.H != 3 || ps.Levels != 8 || ps.MNegC != 2 || ps.MPosC1 != 3 || ps.PairShiftTotal != 5 {
+		t.Fatalf("unexpected PairShiftResult: %+v", ps)
+	}
+
+	// For m = 8, r = 3:
+	// Pairs (u, (u+3)%8) with (u & ((u+3)%8)) == 0:
+	// u=0 -> 3 (0), u=1 -> 4 (0), u=2 -> 5 (0), u=3 -> 6 (2), u=4 -> 7 (4), u=5 -> 0 (0), u=6 -> 1 (0), u=7 -> 2 (2) => 5.
+	cy, err := EvalCyclicCount(a, eps, 8, 3)
+	if err != nil {
+		t.Fatalf("EvalCyclicCount: %v", err)
+	}
+	if cy.H != 3 || cy.Levels != 8 || !cy.Complete || cy.C != 5 {
+		t.Fatalf("unexpected CyclicCountResult: %+v", cy)
+	}
+
+	// Incomplete residue coverage (m = 10 > max level 7) still computes accurately and reports Complete=false.
+	cyInc, err := EvalCyclicCount(a, eps, 10, 3)
+	if err != nil {
+		t.Fatalf("EvalCyclicCount incomplete: %v", err)
+	}
+	if cyInc.Complete || cyInc.Levels != 8 {
+		t.Fatalf("expected Complete=false, got %+v", cyInc)
+	}
+	// Negative controls
+	if _, err := EvalPairShift(a, eps, 0); err == nil {
+		t.Fatalf("expected error for c=0")
+	}
+	if _, err := EvalPairShift(a, eps, -1); err == nil {
+		t.Fatalf("expected error for c=-1")
+	}
+	if _, err := EvalPairShift(a, eps, math.MaxInt64); err == nil {
+		t.Fatalf("expected overflow error for c=MaxInt64")
+	}
+	if _, err := EvalCyclicCount(a, eps, 0, 0); err == nil {
+		t.Fatalf("expected error for m=0")
+	}
+	if _, err := EvalCyclicCount(a, eps, 8, -1); err == nil {
+		t.Fatalf("expected error for r=-1")
+	}
+	if _, err := EvalCyclicCount(a, eps, 8, 8); err == nil {
+		t.Fatalf("expected error for r=m")
+	}
+	if _, err := EvalCyclicCount(a, eps, 7, 1); err == nil {
+		t.Fatalf("expected out-of-range level error for m=7")
+	}
+	if _, err := EvalPairShift([]int64{1, 1}, []int64{5, 5}, 1); err == nil {
+		t.Fatalf("expected non-unique extrema error")
+	}
+}
+
+func TestPairShiftCyclicCLI(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := runCLI([]string{"pair-shift", "-a", "1,2,4", "-eps", "1,2,4", "-c", "2"}, &out, &errBuf); code != 0 {
+		t.Fatalf("pair-shift exited %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"total": 5`) {
+		t.Fatalf("unexpected pair-shift JSON: %s", out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runCLI([]string{"cyclic", "-a", "1,2,4", "-eps", "1,2,4", "-m", "8", "-r", "3"}, &out, &errBuf); code != 0 {
+		t.Fatalf("cyclic exited %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"C_m_r": 5`) {
+		t.Fatalf("unexpected cyclic JSON: %s", out.String())
+	}
+	for _, bad := range [][]string{
+		{"pair-shift", "-a", "1,2,4", "-eps", "1,2,4"},
+		{"pair-shift", "-a", "1,2,4", "-eps", "1,2,4", "-c", "0"},
+		{"cyclic", "-a", "1,2,4", "-eps", "1,2,4", "-m", "8"},
+		{"cyclic", "-a", "1,2,4", "-eps", "1,2,4", "-r", "3"},
+		{"cyclic", "-a", "1,2,4", "-eps", "1,2,4", "-m", "8", "-r", "8"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if code := runCLI(bad, &out, &errBuf); code == 0 {
+			t.Fatalf("expected non-zero exit for %v", bad)
+		}
+	}
+}

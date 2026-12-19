@@ -126,7 +126,7 @@ func (f *strictInt64Flag) Set(s string) error {
 
 func runCLI(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintf(stderr, "usage: additive-order-cert <weights|amp|md|binary|enum> [flags]\n")
+		fmt.Fprintf(stderr, "usage: additive-order-cert <weights|amp|md|pair-shift|cyclic|binary|enum> [flags]\n")
 		return 2
 	}
 	cmd := args[0]
@@ -225,6 +225,86 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 
+	case "pair-shift":
+		fs := flag.NewFlagSet("pair-shift", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		aFlag := strictStringFlag{name: "a"}
+		eFlag := strictStringFlag{name: "eps"}
+		cFlag := strictInt64Flag{name: "c"}
+		fs.Var(&aFlag, "a", "comma-separated positive int64 level weights")
+		fs.Var(&eFlag, "eps", "comma-separated int64 perturbation weights")
+		fs.Var(&cFlag, "c", "positive int64 shift c (evaluates M_{-c} + M_{c+1})")
+		if err := parseStrict(fs, rest); err != nil {
+			return 2
+		}
+		if !cFlag.set {
+			fmt.Fprintf(stderr, "error: missing required flag -c\n")
+			return 2
+		}
+		a, err := ParseInt64CSV(aFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -a: %v\n", err)
+			return 1
+		}
+		eps, err := ParseInt64CSV(eFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -eps: %v\n", err)
+			return 1
+		}
+		res, err := EvalPairShift(a, eps, cFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := writeJSON(stdout, res); err != nil {
+			fmt.Fprintf(stderr, "error encoding json: %v\n", err)
+			return 1
+		}
+		return 0
+
+	case "cyclic":
+		fs := flag.NewFlagSet("cyclic", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		aFlag := strictStringFlag{name: "a"}
+		eFlag := strictStringFlag{name: "eps"}
+		mFlag := strictInt64Flag{name: "m"}
+		rFlag := strictInt64Flag{name: "r"}
+		fs.Var(&aFlag, "a", "comma-separated positive int64 level weights")
+		fs.Var(&eFlag, "eps", "comma-separated int64 perturbation weights")
+		fs.Var(&mFlag, "m", "positive int64 modulus m")
+		fs.Var(&rFlag, "r", "cyclic shift r in [0, m)")
+		if err := parseStrict(fs, rest); err != nil {
+			return 2
+		}
+		if !mFlag.set {
+			fmt.Fprintf(stderr, "error: missing required flag -m\n")
+			return 2
+		}
+		if !rFlag.set {
+			fmt.Fprintf(stderr, "error: missing required flag -r\n")
+			return 2
+		}
+		a, err := ParseInt64CSV(aFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -a: %v\n", err)
+			return 1
+		}
+		eps, err := ParseInt64CSV(eFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "invalid -eps: %v\n", err)
+			return 1
+		}
+		res, err := EvalCyclicCount(a, eps, mFlag.val, rFlag.val)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := writeJSON(stdout, res); err != nil {
+			fmt.Fprintf(stderr, "error encoding json: %v\n", err)
+			return 1
+		}
+		return 0
+
 	case "binary":
 		fs := flag.NewFlagSet("binary", flag.ContinueOnError)
 		fs.SetOutput(stderr)
@@ -294,7 +374,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	default:
-		fmt.Fprintf(stderr, "unknown subcommand %q (expected weights, amp, md, binary, or enum)\n", cmd)
+		fmt.Fprintf(stderr, "unknown subcommand %q (expected weights, amp, md, pair-shift, cyclic, binary, or enum)\n", cmd)
 		return 2
 	}
 }

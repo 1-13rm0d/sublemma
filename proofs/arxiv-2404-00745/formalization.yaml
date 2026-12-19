@@ -2,10 +2,12 @@ version: v0.4
 project:
   name: A Frattini-resistant pro-p group with an essential triple Massey product
   description: >
-    For every odd prime p, the pro-p group with generators a, b, t and
-    relation [[a, b], t] = 1 is Frattini-resistant. It has three continuous
-    characters whose adjacent pairs lift to upper-unitriangular 3 by 3
-    matrices over Z/p, but the triple has no corresponding 4 by 4 lift.
+    Establishes a counterexample to the universal lifting implication in
+    Conjecture 7.3 of arXiv:2404.00745 by formalizing the case p = 3 of the
+    pro-p group with generators a, b, t and relation [[a, b], t] = 1. At p = 3,
+    this group is Frattini-resistant and has three continuous characters whose
+    adjacent pairs lift to upper-unitriangular 3 by 3 matrices over Z/3, with
+    no corresponding 4 by 4 lift.
   authors: ["1-13rm0d"]
   license: Apache-2.0
   responsible_maintainers: ["1-13rm0d"]
@@ -43,9 +45,10 @@ automation:
   methods:
     - method: other
       tool_setup: >
-        The supplied Lean proof was adapted with AI assistance for standalone
-        compilation with Lean and Mathlib v4.35.0-rc2. The proof uses tactics
-        including simp, ring, and omega.
+        The starting Lean proof was written by 1-13rm0d with AI assistance and
+        adapted by 1-13rm0d for standalone compilation with Lean and Mathlib
+        v4.35.0-rc2 (no external starting formalization). The proof uses
+        tactics including simp, ring, and omega.
 review:
   status: >
     Local mechanical checks with Lean v4.35.0-rc2 include the build and

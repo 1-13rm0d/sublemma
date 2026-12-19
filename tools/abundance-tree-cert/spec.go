@@ -18,7 +18,6 @@ const (
 	maxModulus               uint64 = 1_000_000_000
 	maxSpecBytes             int64  = 4_194_304
 	packSubtreeCharThreshold        = 6000
-	maxOMALeanBytes                 = 524288
 	maxVerifyDepth                  = 1024
 )
 

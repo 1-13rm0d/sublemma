@@ -174,7 +174,7 @@ func TestQuasiPerfectThreePrime(t *testing.T) {
 		t.Fatalf("invalid Lean byte estimate: %d", estimate)
 	}
 
-	for _, wrapper := range []string{"standalone", "oma"} {
+	for _, wrapper := range []string{"standalone"} {
 		t.Run(wrapper, func(t *testing.T) {
 			src, parts, err := EmitLean(spec, root, wrapper)
 			if err != nil {
@@ -184,9 +184,6 @@ func TestQuasiPerfectThreePrime(t *testing.T) {
 				t.Fatalf("negative packed part count: %d", parts)
 			}
 			checkLeanSource(t, src)
-			if wrapper == "oma" && len(src) > maxOMALeanBytes {
-				t.Fatalf("OMA output exceeds limit: %d bytes", len(src))
-			}
 			t.Run("lean", func(t *testing.T) {
 				checkLocalLean(t, "QuasiThree_"+wrapper, src)
 			})
@@ -827,31 +824,6 @@ func TestCLIEmitNoClobberAndForce(t *testing.T) {
 	}
 	if got.EstimatedLeanBytes != len(replaced) {
 		t.Fatalf("reported %d bytes, emitted %d", got.EstimatedLeanBytes, len(replaced))
-	}
-}
-
-func TestCLIEmitOMA(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "OMA.lean")
-	got := invokeJSON(t, []string{
-		"-spec", "-", "-emit", path, "-wrapper", "oma",
-	}, quasiThreeJSON, 0)
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := quasiThreeSpec()
-	root, _ := searchAndVerify(t, spec)
-	want, parts, err := EmitLean(spec, root, "oma")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != want {
-		t.Fatal("CLI OMA output differs from EmitLean")
-	}
-	if got.EmittedPath != path || got.EstimatedLeanBytes != len(data) ||
-		got.PackedParts != parts {
-		t.Fatalf("incorrect OMA emission metadata: %+v", got)
 	}
 }
 

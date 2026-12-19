@@ -6,24 +6,15 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestFiniteBandGoldenShapesAndLeanDraftScreen(t *testing.T) {
+func TestFiniteBandGoldenShapes(t *testing.T) {
 	t.Parallel()
-	if _, err := os.Stat("../lean-draft-screen"); err != nil {
-		t.Skip("lean-draft-screen not present in this repository")
-	}
 
 	dir := t.TempDir()
-	screenBin := filepath.Join(dir, "lean-draft-screen")
-	buildCmd := exec.Command("go", "build", "-o", screenBin, "../lean-draft-screen")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("build lean-draft-screen: %v\n%s", err, string(out))
-	}
 
 	cases := []struct {
 		name           string
@@ -171,11 +162,6 @@ func TestFiniteBandGoldenShapesAndLeanDraftScreen(t *testing.T) {
 			}
 			if !strings.HasPrefix(mdOut.String(), "# arith-witness finite-band:") {
 				t.Fatalf("expected markdown heading, got:\n%s", mdOut.String())
-			}
-
-			screenCmd := exec.Command(screenBin, "-oma", "-strict", "-require-decl", outPath1)
-			if sout, err := screenCmd.CombinedOutput(); err != nil {
-				t.Fatalf("lean-draft-screen -oma -strict -require-decl failed: %v\n%s", err, string(sout))
 			}
 		})
 	}

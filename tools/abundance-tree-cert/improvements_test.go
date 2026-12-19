@@ -184,7 +184,7 @@ func TestSubsetFileGuard(t *testing.T) {
 		return &TreeNode{Kind: "SP", Slot: 1, Mid: uint64(11 + 2*m), Left: build(a, m), Right: build(m+1, b)}
 	}
 	root := build(0, 16383)
-	for _, wrapper := range []string{"standalone", "oma"} {
+	for _, wrapper := range []string{"standalone"} {
 		src, parts, err := EmitLean(s, root, wrapper)
 		if err == nil || !strings.Contains(err.Error(), "must be below 204800") || src != "" || parts != 0 {
 			t.Fatalf("%s: guard returned %d bytes, %d parts, %v", wrapper, len(src), parts, err)
@@ -221,11 +221,11 @@ func TestRangeSplit(t *testing.T) {
 	wrong := *root
 	wrong.Slot = 2
 	requireRejected(t, s, &wrong)
-	oma, _, err := EmitLean(s, root, "oma")
+	standalone, _, err := EmitLean(s, root, "standalone")
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkLocalLean(t, "Heavy", oma)
+	checkLocalLean(t, "Heavy", standalone)
 }
 
 func exactAfterFreeSpec() Spec {

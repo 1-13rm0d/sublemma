@@ -36,17 +36,20 @@ type Report struct {
 
 // Validate checks configuration bounds and computes the required sieve limit.
 func (c Config) Validate() (sieveLimit int, topB int, err error) {
-	if c.Mod < 2 {
-		return 0, 0, fmt.Errorf("mod must be >= 2, got %d", c.Mod)
+	if c.Mod < 3 || c.Mod%2 == 0 {
+		return 0, 0, fmt.Errorf("mod must be an odd integer >= 3, got %d", c.Mod)
+	}
+	if c.Mod > (math.MaxInt-1)/2 {
+		return 0, 0, fmt.Errorf("mod %d overflows step 2*mod", c.Mod)
 	}
 	if c.MaxR < 3 {
 		return 0, 0, fmt.Errorf("max-r must be >= 3, got %d", c.MaxR)
 	}
-	if c.MaxB < 2 {
-		return 0, 0, fmt.Errorf("max-b must be >= 2, got %d", c.MaxB)
+	if c.MaxB < 2 || c.MaxB%2 != 0 {
+		return 0, 0, fmt.Errorf("max-b must be an even integer >= 2, got %d", c.MaxB)
 	}
-	if c.FallbackB < 0 {
-		return 0, 0, fmt.Errorf("fallback-b must be >= 0, got %d", c.FallbackB)
+	if c.FallbackB < 0 || (c.FallbackB > 0 && c.FallbackB%2 != 0) {
+		return 0, 0, fmt.Errorf("fallback-b must be 0 or an even integer >= 2, got %d", c.FallbackB)
 	}
 	if c.MaxZ < 0 {
 		return 0, 0, fmt.Errorf("max-z must be >= 0, got %d", c.MaxZ)
@@ -58,19 +61,29 @@ func (c Config) Validate() (sieveLimit int, topB int, err error) {
 	if c.FallbackB > topB {
 		topB = c.FallbackB
 	}
-	if topB%2 == 1 {
-		topB--
+	// Keep z < 2^31 so (z-1)*(z-1) fits strictly inside uint64 without overflow.
+	const maxLimit = (1 << 31) - 1
+	if int64(c.MaxR) > int64(maxLimit) {
+		return 0, 0, fmt.Errorf("max-r %d exceeds 2^31 - 1", c.MaxR)
 	}
-	lim64 := int64(c.MaxR)*int64(topB) + 1
-	if c.MaxZ > 0 && int64(c.MaxZ) < lim64 {
+	// Avoid int64 overflow in c.MaxR * topB + 1 before comparing against maxLimit.
+	var lim64 int64
+	if int64(c.MaxR) > int64(maxLimit-1)/int64(topB) {
+		if c.MaxZ == 0 || c.MaxZ > maxLimit {
+			return 0, 0, fmt.Errorf("sieve limit max-r*top-b+1 overflows 2^31 - 1; reduce max-r, max-b, fallback-b, or set max-z <= %d", maxLimit)
+		}
 		lim64 = int64(c.MaxZ)
+	} else {
+		lim64 = int64(c.MaxR)*int64(topB) + 1
+		if c.MaxZ > 0 && int64(c.MaxZ) < lim64 {
+			lim64 = int64(c.MaxZ)
+		}
 	}
 	if lim64 < int64(c.MaxR) {
 		lim64 = int64(c.MaxR)
 	}
-	// Keep z < 2^31 so (z-1)*(z-1) fits strictly inside uint64 without overflow.
-	if lim64 >= (1 << 31) {
-		return 0, 0, fmt.Errorf("sieve limit %d exceeds 2^31 - 1; reduce max-r, max-b, fallback-b, or set max-z", lim64)
+	if lim64 > int64(maxLimit) {
+		return 0, 0, fmt.Errorf("sieve limit %d exceeds 2^31 - 1", lim64)
 	}
 	return int(lim64), topB, nil
 }

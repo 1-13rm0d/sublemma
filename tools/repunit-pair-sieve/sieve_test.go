@@ -33,13 +33,17 @@ func TestConfigValidation(t *testing.T) {
 		name string
 		cfg  Config
 	}{
-		{"mod<2", Config{Mod: 1, MaxR: 100, MaxB: 10, Workers: 1}},
+		{"mod<3", Config{Mod: 1, MaxR: 100, MaxB: 10, Workers: 1}},
+		{"evenMod", Config{Mod: 4, MaxR: 100, MaxB: 10, Workers: 1}},
 		{"maxR<3", Config{Mod: 5, MaxR: 2, MaxB: 10, Workers: 1}},
 		{"maxB<2", Config{Mod: 5, MaxR: 100, MaxB: 1, Workers: 1}},
+		{"oddMaxB", Config{Mod: 5, MaxR: 100, MaxB: 35, Workers: 1}},
 		{"negFallback", Config{Mod: 5, MaxR: 100, MaxB: 10, FallbackB: -2, Workers: 1}},
+		{"oddFallback", Config{Mod: 5, MaxR: 100, MaxB: 10, FallbackB: 15, Workers: 1}},
 		{"negMaxZ", Config{Mod: 5, MaxR: 100, MaxB: 10, MaxZ: -1, Workers: 1}},
 		{"zeroWorkers", Config{Mod: 5, MaxR: 100, MaxB: 10, Workers: 0}},
 		{"sieveOverflow", Config{Mod: 5, MaxR: 10_000_000, MaxB: 400, Workers: 1}},
+		{"mulOverflow", Config{Mod: 5, MaxR: 1 << 30, MaxB: 1 << 30, Workers: 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

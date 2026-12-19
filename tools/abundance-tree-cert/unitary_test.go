@@ -129,7 +129,7 @@ func TestUnitaryRange(t *testing.T) {
 	if root.Kind != "SP" || root.Left.Kind != "U" || root.Right.Kind != "N" {
 		t.Fatalf("unexpected range split %+v", root)
 	}
-	src, _, err := EmitLean(s, root, "oma")
+	src, _, err := EmitLean(s, root, "standalone")
 	if err != nil {
 		t.Fatal(err)
 	}

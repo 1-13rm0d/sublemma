@@ -852,8 +852,6 @@ func EmitLeanWithThreshold(spec Spec, root *TreeNode, wrapper string, packThresh
 	switch wrapper {
 	case "standalone":
 		theorem = "AbundanceTreeCert.certificate"
-	case "oma":
-		theorem = "OMA.solution"
 	default:
 		return "", 0, fmt.Errorf("unsupported Lean wrapper %q", wrapper)
 	}
@@ -981,17 +979,11 @@ theorem %s (xs : List Power) (hx : Inside 0 inputBox xs) :
 	if spec.SubsetSum && out.Len() >= maxSubsetBytes {
 		return "", 0, fmt.Errorf("subset-sum Lean output is %d bytes, must be below %d", out.Len(), maxSubsetBytes)
 	}
-	if wrapper == "oma" && out.Len() > maxOMALeanBytes {
-		return "", 0, fmt.Errorf("OMA Lean output is %d bytes, exceeding limit %d",
-			out.Len(), maxOMALeanBytes)
-	}
 	return out.String(), packer.parts, nil
 }
 
 // EstimateLeanBytes returns the exact standalone size under default packing.
-// The standalone theorem name is longer than the OMA theorem name, so this
-// is also a conservative OMA estimate. Invalid certificates have no emitted
-// representation and return zero.
+// Invalid certificates have no emitted representation and return zero.
 func EstimateLeanBytes(spec Spec, root *TreeNode) int {
 	source, _, err := EmitLean(spec, root, "standalone")
 	if err != nil {

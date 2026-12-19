@@ -39,7 +39,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	specPath := fs.String("spec", "", "JSON specification file, or - for stdin (quasi_perfect, unitary_perfect, odd_weird, ratio_window)")
 	format := fs.String("format", "json", "report format: json or markdown")
 	emitPath := fs.String("emit", "", "optional Lean certificate output path")
-	wrapper := fs.String("wrapper", "standalone", "Lean wrapper: standalone or oma")
+	wrapper := fs.String("wrapper", "standalone", "Lean wrapper: standalone")
 	force := fs.Bool("force", false, "replace an existing regular output file")
 	timing := fs.Bool("timing", false, "print elapsed time to stderr")
 
@@ -62,8 +62,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "-format must be json or markdown")
 		return 2
 	}
-	if *wrapper != "standalone" && *wrapper != "oma" {
-		fmt.Fprintln(stderr, "-wrapper must be standalone or oma")
+	if *wrapper != "standalone" {
+		fmt.Fprintln(stderr, "-wrapper must be standalone")
 		return 2
 	}
 

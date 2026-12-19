@@ -339,7 +339,7 @@ func TestOddPerfectJointMultiplicityLeafJ(t *testing.T) {
 		t.Fatalf("VerifyTree(root): %v", err)
 	}
 
-	// Lean Core round-trip (standalone + oma + tamper rejection).
+	// Lean Core round-trip (standalone + tamper rejection).
 	leanSrc, _, err := EmitLean(spec, root, "standalone")
 	if err != nil {
 		t.Fatalf("EmitLean(standalone): %v", err)
@@ -353,12 +353,6 @@ func TestOddPerfectJointMultiplicityLeafJ(t *testing.T) {
 		"{ p := 1000001, q := 1999999, eMin := 26, eMax := 0 }",
 		"{ p := 1000001, q := 1999999, eMin := 25, eMax := 0 }",
 	)
-
-	omaSrc, _, err := EmitLean(spec, root, "oma")
-	if err != nil {
-		t.Fatalf("EmitLean(oma): %v", err)
-	}
-	leancore.Verify(t, "joint_j_oma.lean", omaSrc)
 
 	// Negative controls on the J witness itself:
 	// 1. Out-of-range and changed recipient slot indices.

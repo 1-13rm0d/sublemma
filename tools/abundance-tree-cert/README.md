@@ -95,15 +95,6 @@ Emit a standalone Lean certificate and print a Markdown report:
   -emit Certificate.lean
 ```
 
-Read a specification from stdin and emit an OMA certificate:
-
-```sh
-./abundance-tree-cert \
-  -spec - \
-  -wrapper oma \
-  -emit CertificateOMA.lean < spec.json
-```
-
 ## JSON specification
 
 The input must be a single JSON object. Unknown fields, duplicate keys,
@@ -233,7 +224,7 @@ of isolated sums in the suffix. For example, the squarefree product
 Emission tries **112, 120, 128** in order and records the first usable cap
 in a Lean comment. One cap must work for the entire tree. Every row must
 have **fewer than 300 intervals** and the complete file must be **smaller
-than 200 KiB** (204,800 bytes) in either wrapper. Go traces matching sums
+than 200 KiB** (204,800 bytes). Go traces matching sums
 back through the two tables and emits only the selected divisors. Lean
 checks that they are positive, strictly decreasing, proper divisors of
 `n` and sum to `n`. This rules out weirdness.
@@ -369,7 +360,7 @@ certificates. Verification depth is limited to 1,024.
 | `-spec PATH` | Required | JSON input file, or `-` for stdin. |
 | `-format FORMAT` | `json` | Report format: `json` or `markdown`. |
 | `-emit PATH` | Disabled | Atomically publish the Lean certificate at this path. |
-| `-wrapper NAME` | `standalone` | Lean wrapper: `standalone` or `oma`. |
+| `-wrapper NAME` | `standalone` | Lean wrapper: `standalone`. |
 | `-force` | `false` | Allow replacement of an existing regular output file. |
 | `-timing` | `false` | Print elapsed time to stderr. |
 | `-h` | | Show command usage. |
@@ -422,7 +413,7 @@ exclusion.
 
 ## Lean 4 certificates
 
-Both wrappers emit Lean 4 Core source using kernel-checked computation
+Emits Lean 4 Core source using kernel-checked computation
 with `decide +kernel`. The generated certificates do not rely on Mathlib,
 `native_decide`, `sorry`, custom axioms, or custom `set_option` directives.
 The hot loops use Boolean branches, `Nat.ble`, `Nat.blt`, `Nat.beq` and
@@ -438,13 +429,13 @@ and modular restrictions. It assumes the prime-power representation.
 
 Large certificate trees can be packed into private subtree definitions
 to reduce the size of individual expressions. The default subtree packing
-threshold is 6,000 characters. OMA output is limited to 524,288 bytes.
+threshold is 6,000 characters.
 
 Check an emitted certificate with a local Lean 4 installation:
 
 ```sh
 lean Certificate.lean
-lean CertificateOMA.lean
+lean Certificate.lean
 ```
 
 The CLI emits source but does not invoke Lean automatically. Running

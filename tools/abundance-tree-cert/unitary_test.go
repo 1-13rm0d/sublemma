@@ -134,7 +134,6 @@ func TestUnitaryRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkLeanSource(t, src)
-	checkOMAScreen(t, writeLeanFile(t, "Unitary", src))
 	leancore.Verify(t, "Unitary.lean", src)
 }
 

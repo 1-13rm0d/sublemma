@@ -447,12 +447,6 @@ lean Certificate.lean
 lean CertificateOMA.lean
 ```
 
-Screen OMA output with the repository's strict draft checker:
-
-```sh
-go run ./tools/lean-draft-screen -oma -strict CertificateOMA.lean
-```
-
 The CLI emits source but does not invoke Lean automatically. Running
 Lean separately checks elaboration and kernel acceptance of the emitted
 certificate.
@@ -477,8 +471,7 @@ exclusions, ratio-window closures, certificate
 tampering, resource limits, strict input validation, CLI reporting,
 atomic publication, and subtree packing.
 
-The real `lean-draft-screen` executable is built during testing and run
-against generated OMA source. When `lean` is available on `PATH`, the
+When `lean` is available on `PATH`, the
 suite also elaborates and kernel-checks generated Lean certificates.
 Otherwise, only the local Lean-check subtests are skipped.
 

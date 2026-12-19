@@ -101,7 +101,7 @@ type ExactAlgebraCert struct {
 	DetValue   string     `json:"det_value,omitempty"`
 }
 
-// ClaimJSON matches lefttosolve2/open-math-agents tools/physics_claim.py
+// ClaimJSON is the serialized claim envelope produced by physics-cert-pack.
 // certified claim format: {"interval": ["lo", "hi"]}.
 type ClaimJSON struct {
 	Interval [2]string `json:"interval"`

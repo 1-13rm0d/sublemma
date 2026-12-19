@@ -23,7 +23,7 @@ go run ./tools/physics-cert-pack \
   -problem bell-chsh-local-bound \
   -login 1-13rm0d \
   -seq 1 \
-  -out-dir /path/to/open-math-agents \
+  -out-dir /path/to/output \
   -python python3 \
   -format json
 ```

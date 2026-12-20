@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +69,7 @@ func TestSpecValidationRejections(t *testing.T) {
 		{"bad_namespace", Spec{Lo: 1000, Hi: 5000, Namespace: "Bad..Name"}},
 		{"bad_theorem_dot", Spec{Lo: 1000, Hi: 5000, Theorem: "Ns.thm"}},
 		{"bad_theorem_space", Spec{Lo: 1000, Hi: 5000, Theorem: "a b"}},
+		{"reserved_theorem_internal", Spec{Lo: 1000, Hi: 5000, Theorem: "Internal"}},
 		{"lo_le_sqrt_hi", Spec{Lo: 10, Hi: 1000}},
 	}
 	for _, tc := range cases {
@@ -103,7 +106,13 @@ func TestGenerateAndEmitSmallRange(t *testing.T) {
 	for _, want := range []string{
 		"import Mathlib",
 		"namespace ChebTestNs",
-		"theorem theta_100k_102k (x : ℝ) (hx : (100000 : ℝ) < x)\n    (hx' : x ≤ 102000) : Chebyshev.theta x < x := by",
+		"namespace Internal",
+		"def logTanNat",
+		"def checkChunkSumTan",
+		"def checkChunkBoundTan",
+		"private lemma smallPrimes_complete_chunk",
+		"end Internal",
+		"theorem theta_100k_102k (x : ℝ) (hx : (100000 : ℝ) < x)\n    (hx' : x ≤ 102000) : Chebyshev.theta x < x :=\n  Internal.main_proof x hx hx'",
 		"end ChebTestNs",
 	} {
 		if !strings.Contains(lean, want) {
@@ -170,14 +179,139 @@ func TestRegressionTwentyMillionNumbers(t *testing.T) {
 	if cert.AccSmall.String() != "4386962704" {
 		t.Errorf("AccSmall = %s, want 4386962704", cert.AccSmall.String())
 	}
-	if cert.AccLo.String() != "9995345971190" {
-		t.Errorf("AccLo = %s, want 9995345971190", cert.AccLo.String())
+	if cert.AccLo.String() != "9995556735819" {
+		t.Errorf("AccLo = %s, want 9995556735819", cert.AccLo.String())
 	}
-	if cert.AccHi.String() != "19996018636254" {
-		t.Errorf("AccHi = %s, want 19996018636254", cert.AccHi.String())
+	if cert.AccHi.String() != "19996231895323" {
+		t.Errorf("AccHi = %s, want 19996231895323", cert.AccHi.String())
 	}
 	if len(cert.P1Blocks) != 153 || len(cert.P2Blocks) != 153 {
 		t.Errorf("blocks p1=%d p2=%d, want 153/153", len(cert.P1Blocks), len(cert.P2Blocks))
+	}
+	lean := cert.EmitLean()
+	if len(lean) > 200_000 {
+		t.Errorf("emitted 20M Lean unexpectedly large: %d bytes (want <= 200000)", len(lean))
+	}
+}
+
+func TestLogTanNatBoundsAndErrors(t *testing.T) {
+	if _, err := logTanNat(0, 10, 1_000_000, 100); err == nil {
+		t.Fatal("expected error for lo0=0")
+	}
+	if _, err := logTanNat(100, 99, 1_000_000, 100); err == nil {
+		t.Fatal("expected error for m < lo0")
+	}
+	// At m == lo0, tangent bound equals c0 exactly.
+	got, err := logTanNat(1000, 1000, 1_000_000, 6907756)
+	if err != nil {
+		t.Fatalf("logTanNat(1000, 1000): %v", err)
+	}
+	if got.Uint64() != 6907756 {
+		t.Fatalf("logTanNat(1000, 1000) = %s, want 6907756", got.String())
+	}
+	// Verify upper bound property: logTanNat(lo0, m, S, c0) >= S * log(m) when c0 >= S * log(lo0).
+	const scale = 1_000_000
+	_, c0, err := ceilLogScaled(1_000_000, scale)
+	if err != nil {
+		t.Fatalf("ceilLogScaled: %v", err)
+	}
+	ub, err := logTanNat(1_000_000, 1_065_535, scale, c0)
+	if err != nil {
+		t.Fatalf("logTanNat: %v", err)
+	}
+	want := float64(scale) * math.Log(1_065_535)
+	if float64(ub.Uint64()) < want {
+		t.Fatalf("logTanNat=%s < scale*log(m)=%.4f", ub.String(), want)
+	}
+}
+
+func TestExactFallbackOnTightRanges(t *testing.T) {
+	cases := []struct {
+		name string
+		spec Spec
+	}{
+		{"tight_466_467", Spec{Lo: 466, Hi: 467, SubW: 64, SubsPerBlock: 1}},
+		{"tight_2172_2236", Spec{Lo: 2172, Hi: 2236, SubW: 64, SubsPerBlock: 4}},
+		{"tight_237641_238153", Spec{Lo: 237641, Hi: 238153}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.spec
+			if err := s.NormalizeAndValidate(); err != nil {
+				t.Fatalf("NormalizeAndValidate(%s): %v", tc.name, err)
+			}
+			sb := isqrt(s.Hi)
+			td := isqrt(sb) + 1
+			ps := primesUpTo(s.Hi)
+			var smallPrimes []uint64
+			var smallEs []int
+			var smallCs []uint64
+			accSmall := new(big.Int)
+			for _, p := range ps {
+				if p > sb {
+					break
+				}
+				e, c, err := ceilLogScaled(p, s.Scale)
+				if err != nil {
+					t.Fatalf("ceilLogScaled(%d): %v", p, err)
+				}
+				smallPrimes = append(smallPrimes, p)
+				smallEs = append(smallEs, e)
+				smallCs = append(smallCs, c)
+				accSmall.Add(accSmall, new(big.Int).SetUint64(c))
+			}
+			if _, err := generateWithMode(s, ps, sb, td, smallPrimes, smallEs, smallCs, accSmall, true); !errors.Is(err, errBoundCheck) {
+				t.Fatalf("expected tangent mode to fail with errBoundCheck for %s, got %v", tc.name, err)
+			}
+			cert, err := Generate(tc.spec)
+			if err != nil {
+				t.Fatalf("Generate(%s) failed: %v", tc.name, err)
+			}
+			for i, blk := range cert.P1Blocks {
+				if !blk.Exact {
+					t.Fatalf("%s P1Blocks[%d] not exact after fallback", tc.name, i)
+				}
+			}
+			for i, blk := range cert.P2Blocks {
+				if !blk.Exact {
+					t.Fatalf("%s P2Blocks[%d] not exact after fallback", tc.name, i)
+				}
+			}
+			lean := cert.EmitLean()
+			if !strings.Contains(lean, "end Internal") || strings.Contains(lean, "sorry") {
+				t.Fatalf("invalid Lean output for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestSmallestIntervalAndInternalNameIsolation(t *testing.T) {
+	// (2, 3] has empty P1Blocks, empty P2Blocks, both tails non-nil, and theorem name matching an internal def.
+	spec := Spec{
+		Lo:           2,
+		Hi:           3,
+		SubW:         64,
+		SubsPerBlock: 4,
+		Namespace:    "ChebyshevThetaCert",
+		Theorem:      "logTanNat",
+	}
+	cert, err := Generate(spec)
+	if err != nil {
+		t.Fatalf("Generate(2..3): %v", err)
+	}
+	if len(cert.P1Blocks) != 0 || len(cert.P2Blocks) != 0 {
+		t.Fatalf("expected empty blocks for (2,3], got p1=%d p2=%d", len(cert.P1Blocks), len(cert.P2Blocks))
+	}
+	lean := cert.EmitLean()
+	for _, want := range []string{
+		"namespace Internal",
+		"end Internal",
+		"theorem logTanNat (x : ℝ) (hx : (2 : ℝ) < x)\n    (hx' : x ≤ 3) : Chebyshev.theta x < x :=",
+		"theta_cast_step (a := 1) (b := 1)",
+	} {
+		if !strings.Contains(lean, want) {
+			t.Errorf("emitted (2,3] Lean missing %q", want)
+		}
 	}
 }
 

@@ -19,7 +19,10 @@ const (
 	logTwoUBDen = 10_000_000_000
 )
 
-var leanIdentRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+var (
+	leanIdentRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+	errBoundCheck = errors.New("bound_failed")
+)
 
 // Spec describes a Chebyshev theta upper-bound range (lo, hi].
 type Spec struct {
@@ -33,9 +36,16 @@ type Spec struct {
 }
 
 // Block holds one kernel-verified sieve block covering <= SubsPerBlock sub-blocks of width SubW.
+// When Exact is true (leading Phase 1 blocks with blkIdx == 0 || lo < 4*nSub*subW, or all blocks
+// when Generate falls back to exact mode on a tight range), Es and Cs hold per-sub-block atanh
+// log bounds. When Exact is false (default tangent mode), E0 and C0 hold the single atanh log
+// bound at Lo, and sub-blocks use logTanNat(Lo, m, Scale, C0).
 type Block struct {
 	Lo     uint64
 	NSub   uint64
+	Exact  bool
+	E0     int
+	C0     uint64
 	Es     []int
 	Cs     []uint64
 	AccIn  *big.Int
@@ -113,6 +123,9 @@ func (s *Spec) NormalizeAndValidate() error {
 	}
 	if !leanIdentRE.MatchString(s.Theorem) || strings.Contains(s.Theorem, ".") {
 		return fmt.Errorf("invalid Lean theorem name %q (must be a single identifier)", s.Theorem)
+	}
+	if s.Theorem == "Internal" {
+		return fmt.Errorf("invalid Lean theorem name %q (reserved internal namespace)", s.Theorem)
 	}
 	if isqrt(s.Hi) >= s.Lo {
 		return fmt.Errorf("lo (%d) must exceed floor(sqrt(hi)) (%d) so small primes stay strictly below phase 2", s.Lo, isqrt(s.Hi))
@@ -229,12 +242,28 @@ func ceilLogScaled(m, scale uint64) (int, uint64, error) {
 	return e, cBig.Uint64(), nil
 }
 
+// logTanNat computes c0 + ceil(scale * (m - lo0) / lo0) matching Lean's
+// `c0 + (S * (m - lo0) + lo0 - 1) / lo0` using arbitrary-precision arithmetic.
+func logTanNat(lo0, m, scale, c0 uint64) (*big.Int, error) {
+	if lo0 == 0 || m < lo0 {
+		return nil, fmt.Errorf("invalid logTanNat inputs lo0=%d m=%d", lo0, m)
+	}
+	num := new(big.Int).Mul(new(big.Int).SetUint64(scale), new(big.Int).SetUint64(m-lo0))
+	num.Add(num, new(big.Int).SetUint64(lo0-1))
+	num.Quo(num, new(big.Int).SetUint64(lo0))
+	num.Add(num, new(big.Int).SetUint64(c0))
+	return num, nil
+}
+
 // buildPhase splits [loStart, hiEnd] into kernel blocks and an optional tail.
+// When useTangent is false, every block uses exact per-sub-block atanh bounds.
+// When useTangent is true and leadingExact is true (Phase 1), block 0 and any
+// block with lo < 4 * nSub * subW use exact bounds to avoid tangent curvature slack.
 func buildPhase(
 	loStart, hiEnd uint64,
 	ps []uint64,
 	subW, subsPerBlock, scale uint64,
-	checkBound bool,
+	useTangent, leadingExact, checkBound bool,
 	accStart *big.Int,
 ) ([]Block, *Tail, *big.Int, *big.Int, uint64, error) {
 	acc := new(big.Int).Set(accStart)
@@ -244,54 +273,103 @@ func buildPhase(
 
 	lo := loStart
 	idx := sort.Search(len(ps), func(i int) bool { return ps[i] >= lo })
+	blkIdx := 0
 	for lo+subW-1 <= hiEnd {
 		nSub := (hiEnd - lo + 1) / subW
 		if nSub > subsPerBlock {
 			nSub = subsPerBlock
 		}
 		accIn := new(big.Int).Set(acc)
-		es := make([]int, 0, nSub)
-		cs := make([]uint64, 0, nSub)
-		for s := uint64(0); s < nSub; s++ {
-			a := lo + s*subW
-			b := a + subW - 1
-			cnt := uint64(0)
-			for idx < len(ps) && ps[idx] <= b {
-				cnt++
-				idx++
+		isExact := !useTangent || (leadingExact && (blkIdx == 0 || lo < 4*nSub*subW))
+		if isExact {
+			es := make([]int, 0, nSub)
+			cs := make([]uint64, 0, nSub)
+			for s := uint64(0); s < nSub; s++ {
+				a := lo + s*subW
+				b := a + subW - 1
+				cnt := uint64(0)
+				for idx < len(ps) && ps[idx] <= b {
+					cnt++
+					idx++
+				}
+				e, c, err := ceilLogScaled(b, scale)
+				if err != nil {
+					return nil, nil, nil, nil, 0, err
+				}
+				es = append(es, e)
+				cs = append(cs, c)
+				term := new(big.Int).Mul(new(big.Int).SetUint64(cnt), new(big.Int).SetUint64(c))
+				acc.Add(acc, term)
+				if checkBound {
+					limit := new(big.Int).Mul(new(big.Int).SetUint64(a), new(big.Int).SetUint64(scale))
+					margin := new(big.Int).Sub(limit, acc)
+					if margin.Sign() <= 0 {
+						return nil, nil, nil, nil, 0, fmt.Errorf(
+							"%w at a=%d: scaled_acc=%s >= a*scale=%s (try larger scale or smaller sub_w)",
+							errBoundCheck, a, acc.String(), limit.String(),
+						)
+					}
+					if minMargin == nil || margin.Cmp(minMargin) < 0 {
+						minMargin = margin
+						minAt = a
+					}
+				}
 			}
-			e, c, err := ceilLogScaled(b, scale)
+			blocks = append(blocks, Block{
+				Lo:     lo,
+				NSub:   nSub,
+				Exact:  true,
+				Es:     es,
+				Cs:     cs,
+				AccIn:  accIn,
+				AccOut: new(big.Int).Set(acc),
+			})
+		} else {
+			e0, c0, err := ceilLogScaled(lo, scale)
 			if err != nil {
 				return nil, nil, nil, nil, 0, err
 			}
-			es = append(es, e)
-			cs = append(cs, c)
-			term := new(big.Int).Mul(new(big.Int).SetUint64(cnt), new(big.Int).SetUint64(c))
-			acc.Add(acc, term)
-			if checkBound {
-				limit := new(big.Int).Mul(new(big.Int).SetUint64(a), new(big.Int).SetUint64(scale))
-				margin := new(big.Int).Sub(limit, acc)
-				if margin.Sign() <= 0 {
-					return nil, nil, nil, nil, 0, fmt.Errorf(
-						"bound_failed at a=%d: scaled_acc=%s >= a*scale=%s (try larger scale or smaller sub_w)",
-						a, acc.String(), limit.String(),
-					)
+			for s := uint64(0); s < nSub; s++ {
+				a := lo + s*subW
+				b := a + subW - 1
+				cnt := uint64(0)
+				for idx < len(ps) && ps[idx] <= b {
+					cnt++
+					idx++
 				}
-				if minMargin == nil || margin.Cmp(minMargin) < 0 {
-					minMargin = margin
-					minAt = a
+				cTan, err := logTanNat(lo, b, scale, c0)
+				if err != nil {
+					return nil, nil, nil, nil, 0, err
+				}
+				term := new(big.Int).Mul(new(big.Int).SetUint64(cnt), cTan)
+				acc.Add(acc, term)
+				if checkBound {
+					limit := new(big.Int).Mul(new(big.Int).SetUint64(a), new(big.Int).SetUint64(scale))
+					margin := new(big.Int).Sub(limit, acc)
+					if margin.Sign() <= 0 {
+						return nil, nil, nil, nil, 0, fmt.Errorf(
+							"%w at a=%d: scaled_acc=%s >= a*scale=%s (try larger scale or smaller sub_w)",
+							errBoundCheck, a, acc.String(), limit.String(),
+						)
+					}
+					if minMargin == nil || margin.Cmp(minMargin) < 0 {
+						minMargin = margin
+						minAt = a
+					}
 				}
 			}
+			blocks = append(blocks, Block{
+				Lo:     lo,
+				NSub:   nSub,
+				Exact:  false,
+				E0:     e0,
+				C0:     c0,
+				AccIn:  accIn,
+				AccOut: new(big.Int).Set(acc),
+			})
 		}
-		blocks = append(blocks, Block{
-			Lo:     lo,
-			NSub:   nSub,
-			Es:     es,
-			Cs:     cs,
-			AccIn:  accIn,
-			AccOut: new(big.Int).Set(acc),
-		})
 		lo += nSub * subW
+		blkIdx++
 	}
 
 	tailLen := hiEnd - lo + 1
@@ -314,8 +392,8 @@ func buildPhase(
 			margin := new(big.Int).Sub(limit, acc)
 			if margin.Sign() <= 0 {
 				return nil, nil, nil, nil, 0, fmt.Errorf(
-					"tail bound_failed at lo=%d: scaled_acc=%s >= lo*scale=%s",
-					lo, acc.String(), limit.String(),
+					"tail %w at lo=%d: scaled_acc=%s >= lo*scale=%s",
+					errBoundCheck, lo, acc.String(), limit.String(),
 				)
 			}
 			if minMargin == nil || margin.Cmp(minMargin) < 0 {
@@ -337,7 +415,60 @@ func buildPhase(
 	return blocks, tail, acc, minMargin, minAt, nil
 }
 
+func generateWithMode(
+	spec Spec,
+	ps []uint64,
+	smallBound, tdBound uint64,
+	smallPrimes []uint64,
+	smallEs []int,
+	smallCs []uint64,
+	accSmall *big.Int,
+	useTangent bool,
+) (*Cert, error) {
+	p1Blocks, p1Tail, accLo, _, _, err := buildPhase(
+		smallBound+1, spec.Lo, ps, spec.SubW, spec.SubsPerBlock, spec.Scale, useTangent, true, false, accSmall,
+	)
+	if err != nil {
+		return nil, err
+	}
+	loLimit := new(big.Int).Mul(new(big.Int).SetUint64(spec.Lo), new(big.Int).SetUint64(spec.Scale))
+	if accLo.Cmp(loLimit) >= 0 {
+		return nil, fmt.Errorf(
+			"endpoint %w at lo=%d: scaled_theta(lo)=%s >= lo*scale=%s",
+			errBoundCheck, spec.Lo, accLo.String(), loLimit.String(),
+		)
+	}
+
+	p2Blocks, p2Tail, accHi, minMargin, minAt, err := buildPhase(
+		spec.Lo+1, spec.Hi, ps, spec.SubW, spec.SubsPerBlock, spec.Scale, useTangent, false, true, accLo,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Cert{
+		Spec:         spec,
+		SmallBound:   smallBound,
+		TDBound:      tdBound,
+		SmallPrimes:  smallPrimes,
+		SmallEs:      smallEs,
+		SmallCs:      smallCs,
+		AccSmall:     accSmall,
+		AccLo:        accLo,
+		AccHi:        accHi,
+		P1Blocks:     p1Blocks,
+		P1Tail:       p1Tail,
+		P2Blocks:     p2Blocks,
+		P2Tail:       p2Tail,
+		MinMarginNum: minMargin,
+		MinMarginAt:  minAt,
+		TotalPrimes:  len(ps),
+	}, nil
+}
+
 // Generate computes and verifies a Chebyshev theta upper-bound certificate for (spec.Lo, spec.Hi].
+// It uses compact per-block tangent mode by default and automatically falls back to exact
+// per-sub-block atanh bounds if tangent slack causes a tight interval to miss the bound.
 func Generate(spec Spec) (*Cert, error) {
 	if err := spec.NormalizeAndValidate(); err != nil {
 		return nil, err
@@ -364,43 +495,9 @@ func Generate(spec Spec) (*Cert, error) {
 		accSmall.Add(accSmall, new(big.Int).SetUint64(c))
 	}
 
-	p1Blocks, p1Tail, accLo, _, _, err := buildPhase(
-		smallBound+1, spec.Lo, ps, spec.SubW, spec.SubsPerBlock, spec.Scale, false, accSmall,
-	)
-	if err != nil {
-		return nil, err
+	cert, err := generateWithMode(spec, ps, smallBound, tdBound, smallPrimes, smallEs, smallCs, accSmall, true)
+	if err != nil && errors.Is(err, errBoundCheck) {
+		return generateWithMode(spec, ps, smallBound, tdBound, smallPrimes, smallEs, smallCs, accSmall, false)
 	}
-	loLimit := new(big.Int).Mul(new(big.Int).SetUint64(spec.Lo), new(big.Int).SetUint64(spec.Scale))
-	if accLo.Cmp(loLimit) >= 0 {
-		return nil, fmt.Errorf(
-			"endpoint bound_failed at lo=%d: scaled_theta(lo)=%s >= lo*scale=%s",
-			spec.Lo, accLo.String(), loLimit.String(),
-		)
-	}
-
-	p2Blocks, p2Tail, accHi, minMargin, minAt, err := buildPhase(
-		spec.Lo+1, spec.Hi, ps, spec.SubW, spec.SubsPerBlock, spec.Scale, true, accLo,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return &Cert{
-		Spec:         spec,
-		SmallBound:   smallBound,
-		TDBound:      tdBound,
-		SmallPrimes:  smallPrimes,
-		SmallEs:      smallEs,
-		SmallCs:      smallCs,
-		AccSmall:     accSmall,
-		AccLo:        accLo,
-		AccHi:        accHi,
-		P1Blocks:     p1Blocks,
-		P1Tail:       p1Tail,
-		P2Blocks:     p2Blocks,
-		P2Tail:       p2Tail,
-		MinMarginNum: minMargin,
-		MinMarginAt:  minAt,
-		TotalPrimes:  len(ps),
-	}, nil
+	return cert, err
 }

@@ -17,10 +17,17 @@ verification cheap and open to everyone, with no LLM required.
 
 ## How to contribute together
 
+- Open a [GitHub Issue](https://github.com/1-13rm0d/sublemma/issues) for bug
+  reports, tool ideas, or lemmas worth simplifying — issues are open to
+  everyone.
 - Prove a rung in `lemmas/`. Look for a step that other proofs could reuse.
 - Package a standalone proof or disproof in `proofs/` so anyone can build it.
 - Build or improve a deterministic tool in `tools/` to generate or check
   certificates.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for current pull request guidelines
+(PRs are currently restricted to collaborators and contributors) and Lean 4
+standards.
 
 ## Verify locally
 

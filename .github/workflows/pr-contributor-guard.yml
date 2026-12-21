@@ -1,0 +1,73 @@
+name: PR contributor guard
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: pr-contributor-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: >-
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.pull_request.author_association) &&
+      github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post contributor policy redirect comment
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr || typeof pr.number !== 'number') {
+              core.setFailed('Missing pull_request payload.');
+              return;
+            }
+            if (pr.user?.type === 'Bot') {
+              core.info('PR author is a Bot; skipping comment.');
+              return;
+            }
+            const allowed = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
+            if (allowed.has(pr.author_association)) {
+              core.info(`Author association "${pr.author_association}" is allowed; skipping comment.`);
+              return;
+            }
+            const { owner, repo } = context.repo;
+            const issue_number = pr.number;
+            const marker = '<!-- sublemma-pr-contributor-guard -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            if (
+              comments.some(
+                (c) =>
+                  c.user?.login === 'github-actions[bot]' &&
+                  typeof c.body === 'string' &&
+                  c.body.includes(marker)
+              )
+            ) {
+              core.info('Contributor guard comment already present; skipping.');
+              return;
+            }
+            const repoUrl = `https://github.com/${owner}/${repo}`;
+            const body = [
+              marker,
+              'Thanks for your interest in Sublemma!',
+              '',
+              'Pull requests are currently restricted to collaborators and existing contributors so reviews stay fast and focused, and CI for outside forks requires maintainer approval.',
+              '',
+              `Anyone is welcome to open a [GitHub Issue](${repoUrl}/issues) for bug reports, tool ideas, or lemmas worth simplifying. Please see [CONTRIBUTING.md](${repoUrl}/blob/main/CONTRIBUTING.md) for guidelines and Lean 4 standards.`,
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });

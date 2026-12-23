@@ -1,0 +1,52 @@
+version: v0.4
+project:
+  name: Maximum order of finite noncyclic abelian groups with an s-spanning 2-element set
+  description: >
+    Proves Conjecture 1.6 of arXiv:2406.04045 for every integer s >= 3: the
+    maximum order of a finite noncyclic abelian group admitting an s-spanning
+    2-element set (equivalently, an undirected 2-generator Cayley graph of
+    diameter at most s) is 2s^2 when 2s + 1 is prime, and
+    2s^2 + 2s - (p^2 - 1)/2 otherwise, where p is the smallest prime divisor
+    of 2s + 1.
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.CO", "math.GR", "math.NT"]
+sources:
+  - title: "On the Diameter of Undirected Cayley Graphs of Finite Abelian Groups"
+    authors: ["Béla Bajnok", "W. Kyle Beatty"]
+    id: https://arxiv.org/abs/2406.04045
+    type: paper
+    relationship: proves
+status:
+  scope: >
+    Proves Conjecture 1.6 of arXiv:2406.04045 in full for all integers s >= 3,
+    establishing both the sharp upper bound over all finite noncyclic abelian
+    groups and matching witness constructions in both the prime and composite
+    cases of 2s + 1.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: Sublemma.Arxiv240604045
+  statements:
+    - source: https://arxiv.org/abs/2406.04045
+      lean: Sublemma.Arxiv240604045.main
+      module: Solution
+      status: exact
+      notes: >
+        States the exact maximum cardinality of a finite noncyclic abelian
+        group with a 2-element s-spanning set for every s >= 3, giving both
+        the universal upper bound and an explicit attaining group.
+automation:
+  methods:
+    - method: other
+      tool_setup: >
+        Formalized by 1-13rm0d in Lean 4 with Mathlib v4.35.0-rc2 without
+        external starting formalizations.
+review:
+  status: >
+    Local mechanical checks with Lean v4.35.0-rc2 include lake build and
+    axiom inspection of Solution. No independent human mathematical review
+    of the alignment is documented.

@@ -1,12 +1,30 @@
 # Deterministic certificate tools
 
-| Tool | Purpose |
-| --- | --- |
-| [certkern](certkern/) | Go library for generating and replaying search certificates for monotone circuit lower bounds. |
-| [abundance-tree-cert](abundance-tree-cert/) | Search bounded prime factorizations and certify divisor-sum exclusions. |
-| [orbit-cert](orbit-cert/) | Replay integer orbits and certify first hits, cycles and modular sieve results. |
-| [prime-bound-cert](prime-bound-cert/) | Verify primality certificates and prime bounds, select witnesses and emit Lean proofs for supported modes. |
-| [circuit-finder](circuit-finder/) | Index local circuit proofs and transport them by input permutation or Boolean duality. |
+| Tool | Language | Purpose |
+| --- | --- | --- |
+| [abundance-tree-cert](abundance-tree-cert/) | Go | Search bounded prime factorizations and certify divisor-sum exclusions. |
+| [additive-order-cert](additive-order-cert/) | Go | Exact branch-and-bound enumerator and checker for finite additive orders on subsets (`weights`, `amp`, `binary`, `enum`, `md`, `pair-shift`, `cyclic`). |
+| [arith-witness](arith-witness/) | Go | Bounded exact integer witness and counterexample search with Lean 4 certificate output. |
+| [bohr-layercake-cert](bohr-layercake-cert/) | Go | Exact certifier for explicit Brun–Titchmarsh / layer-cake divisor-sum bounds (`erdos:825` Lemma G'). |
+| [certkern](certkern/) | Go | Library for generating and replaying search certificates for monotone circuit lower bounds. |
+| [chebyshev-theta-cert](chebyshev-theta-cert/) | Go | Certificate generator and standalone Lean 4 emitter for Chebyshev's first function inequality `θ(x) < x`. |
+| [circuit-finder](circuit-finder/) | Rust | Index six- and seven-input monotone-circuit proofs and transport them by input permutation or Boolean duality. |
+| [circuit-resynth](circuit-resynth/) | Go | Shrink existing fan-in-two Lean `Circuit` witnesses via convex-window SAT resynthesis and full truth-table replay. |
+| [circuit-search](circuit-search/) | Go | Anytime bit-parallel CGP/SA + UCB1 + ODC Boolean circuit witness synthesizer for 6-input full and promise truth tables. |
+| [circuit-synth](circuit-synth/) | Go | Bounded fan-in-two AND/OR/NOT circuit synthesis from truth tables via SAT CEGAR and graph edge-function constructions. |
+| [cube-packing-screen](cube-packing-screen/) | Go | Pair-hull packing certificate generator, verifier, positive-draw falsifier, and Lean 4 emitter for up to 6-bit subcube covers. |
+| [cyclotomic-square-sweep](cyclotomic-square-sweep/) | Go | Exhaustive modular QR sieve and exact `math/big` square check for cyclotomic polynomials `Φ_d(x)`. |
+| [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |
+| [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP weak-duality certificates. |
+| [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
+| [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
+| [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
+| [prime-bound-cert](prime-bound-cert/) | Go | Verify primality certificates and prime bounds, select witnesses, and emit Lean proofs for supported modes. |
+| [rect-cover-screen](rect-cover-screen/) | Go | Screen a finite Boolean matrix for an unrestricted monochrome rectangle cover against a target cap. |
+| [rectangle-repair](rectangle-repair/) | Go | Find two-rectangle repairs for partial Boolean matrix covers or return a verifiable odd-cycle obstruction. |
+| [repunit-pair-sieve](repunit-pair-sieve/) | Go | Deterministic sieve for ruling out simultaneous odd-prime repunit equalities `L_n(r) = p = L_m(s)`. |
+| [res-dag-check](res-dag-check/) | Go | Ordinary-resolution proof DAG verifier and `PHP(4,3)` box-abstraction replay checker. |
+| [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
 
 ## Build and test
 
@@ -19,11 +37,12 @@ go vet ./...
 go test -race ./...
 ```
 
-The Rust CLI requires Rust 1.75 or newer and Cargo. Its tests use Git.
-Install rustfmt and Clippy for the formatting and lint checks.
+The Rust CLIs (`circuit-finder`, `evolve-cex`) require Rust 1.75 or newer and
+Cargo (`circuit-finder` tests also use Git). Install rustfmt and Clippy for the
+formatting and lint checks.
 
 ```sh
-cd circuit-finder
+cd circuit-finder # or evolve-cex
 cargo build --release --locked
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings

@@ -366,12 +366,7 @@ func checkLeafJ(spec Spec, box []SlotBound, r int) bool {
 		if sigma == nil {
 			return false
 		}
-		var b uint64
-		z := new(big.Int).Set(sigma)
-		for z.Cmp(qb) >= 0 {
-			z.Quo(z, qb)
-			b++
-		}
+		b := rawCap(sigma, qb)
 		totalCap += b
 		if b > 0 && s.MinExp == s.MaxExp && s.MinExp >= 4 && s.MinExp%2 == 0 {
 			groups[groupKey{e: s.MinExp, b: b}]++
@@ -466,12 +461,7 @@ func checkLeafO(spec Spec, box []SlotBound, r int, hs []uint64) bool {
 		if sigma == nil {
 			return false
 		}
-		var b uint64
-		z := new(big.Int).Set(sigma)
-		for z.Cmp(qb) >= 0 {
-			z.Quo(z, qb)
-			b++
-		}
+		b := rawCap(sigma, qb)
 		var sup uint64
 		fixedEven := s.MinExp == s.MaxExp && s.MaxExp > 0 && s.MaxExp%2 == 0
 		if fixedEven {
@@ -1247,6 +1237,11 @@ func searchLeaf(spec Spec, box []SlotBound) *TreeNode {
 	if cut, ok := findDirectedCut(spec, box); ok {
 		return &TreeNode{Kind: "C", Primes: cut}
 	}
+	if m, ok := competingCaps(spec, box); ok {
+		if js := m.minCut(); js != nil {
+			return &TreeNode{Kind: "M", Primes: js}
+		}
+	}
 	if spec.SubsetSum && hasSubset(box) {
 		return &TreeNode{Kind: "S"}
 	}
@@ -1525,12 +1520,12 @@ func verifyTree(spec Spec, root *TreeNode, checkSubset func([]SlotBound) bool) (
 		index := stats.NodeCount
 
 		switch node.Kind {
-		case "L", "U", "N", "X", "F", "V", "P", "G", "J", "O", "C", "S":
+		case "L", "U", "N", "X", "F", "V", "P", "G", "J", "O", "C", "M", "S":
 			if node.Left != nil || node.Right != nil || node.Mid != 0 {
 				return fmt.Errorf("node %d: %s leaf has children or midpoint",
 					index, node.Kind)
 			}
-			if node.Kind != "P" && node.Kind != "O" && node.Kind != "C" && len(node.Primes) != 0 {
+			if node.Kind != "P" && node.Kind != "O" && node.Kind != "C" && node.Kind != "M" && len(node.Primes) != 0 {
 				return fmt.Errorf("node %d: unused %s primes must be empty", index, node.Kind)
 			}
 
@@ -1582,6 +1577,8 @@ func verifyTree(spec Spec, root *TreeNode, checkSubset func([]SlotBound) bool) (
 					return fmt.Errorf("node %d: unused O divisor must be zero", index)
 				}
 				valid = checkLeafO(spec, box, node.Slot, node.Primes)
+			case "M":
+				valid = node.Slot == 0 && node.Divisor == 0 && checkLeafM(spec, box, node.Primes)
 			case "C":
 				if node.Slot != 0 || node.Divisor != 0 {
 					return fmt.Errorf("node %d: unused C fields must be zero", index)

@@ -1,0 +1,28 @@
+[
+  {
+    "id": "descartes-1638",
+    "source": "Descartes (1638); Nielsen et al. (2020) arXiv:2006.10697",
+    "all_positive": true,
+    "factors": [
+      {"base": 3, "exp": 2, "is_prime": true},
+      {"base": 7, "exp": 2, "is_prime": true},
+      {"base": 11, "exp": 2, "is_prime": true},
+      {"base": 13, "exp": 2, "is_prime": true},
+      {"base": 22021, "exp": 1, "is_prime": false, "true_factorization": "19^2 * 61"}
+    ],
+    "notes": "Only known all-positive odd primitive spoof perfect factorization (22021 = 19^2 * 61). Special index t = sigma(m^2)/22021 = 819 = 3^2 * 7 * 13."
+  },
+  {
+    "id": "voight-2003",
+    "source": "Voight (2003); Nielsen et al. (2020) arXiv:2006.10697",
+    "all_positive": false,
+    "factors": [
+      {"base": 3, "exp": 4, "is_prime": true},
+      {"base": 7, "exp": 2, "is_prime": true},
+      {"base": 11, "exp": 2, "is_prime": true},
+      {"base": 19, "exp": 2, "is_prime": true},
+      {"base": -127, "exp": 1, "is_prime": false, "true_factorization": "-(127)"}
+    ],
+    "notes": "First known odd primitive spoof with a negative base (-127). Notice (-127)^1 gives sigma_spoof(-127) = 1 + (-127) = -126 = -2 * 3^2 * 7."
+  }
+]

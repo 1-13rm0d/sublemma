@@ -38,6 +38,9 @@ The following modules export their names in `Sublemma.NumberTheory`.
 - `import Sublemma.NumberTheory.Arithmetic` provides `pow_dvd_split` for prime
   powers dividing consecutive factors and `ereal_lt_of_le_nat` for bounding
   an extended natural in `EReal`.
+- `import Sublemma.NumberTheory.OddPerfectSignedRepunit` provides `repunit5`,
+  `altRepunit5`, and `oddPerfect_exp9_signed_repunit_three_primeFactors` for the
+  elementary signed `ℓ = 5` branch of exponent-nine odd perfect numbers.
 
 For example, count proper three-colourings of a finite graph with unit weights.
 

@@ -1,0 +1,49 @@
+version: v0.4
+project:
+  name: Smith's longest-cycle intersection conjecture for split graphs
+  description: >
+    Proves Smith's longest-cycle intersection conjecture for every finite
+    simple split graph with k >= 2, |V| > k, and minimum degree at least k
+    (in particular every finite simple k-connected split graph with k >= 2):
+    any two longest simple cycles share at least k vertices.
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["math.CO"]
+sources:
+  - title: "An improved bound for the intersection of two longest cycles in k-connected graphs"
+    authors: ["Juan Gutiérrez"]
+    id: https://arxiv.org/abs/2611.07145
+    type: paper
+    relationship: adapts
+status:
+  scope: >
+    Establishes Smith's longest-cycle intersection conjecture in full for the
+    class of finite simple split graphs under the weaker hypothesis of minimum
+    degree at least k >= 2 and |V| > k (which is implied by k-connectivity).
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: Sublemma.Arxiv261107145
+  statements:
+    - source: https://arxiv.org/abs/2611.07145
+      lean: Sublemma.Arxiv261107145.main
+      module: Solution
+      status: adapted
+      notes: >
+        Specializes Smith's longest-cycle intersection conjecture to finite
+        simple split graphs partitioned into a clique K and an independent set I,
+        requiring only minimum degree at least k >= 2 and |V| > k.
+automation:
+  methods:
+    - method: other
+      tool_setup: >
+        Formalized by 1-13rm0d in Lean 4 with Mathlib v4.35.0-rc2 without
+        external starting formalizations.
+review:
+  status: >
+    Local mechanical checks with Lean v4.35.0-rc2 include lake build and
+    axiom inspection of Solution. No independent human mathematical review
+    of the alignment is documented.

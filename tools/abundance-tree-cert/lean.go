@@ -29,6 +29,7 @@ private inductive ATree where
   | J (r : Nat)
   | O (r : Nat) (hs : List Nat)
   | C (cut : List Nat)
+  | M (recipients : List Nat)
   | S (ds : List Nat)
   | SP (slot mid : Nat) (l r : ATree)
   | SE (slot : Nat) (l r : ATree)
@@ -507,6 +508,38 @@ private def checkLeafC (box : List Slot) (cut : List Nat) : Bool :=
   strictSlotsBelow box.length cut &&
   noIncomingFrom box cut 0 box
 
+private def finiteM : List Slot -> Bool
+  | [] => true
+  | s :: ss =>
+    Nat.ble 3 s.p && Nat.ble s.p s.q && Nat.ble s.q primeCap &&
+    Nat.ble 1 s.eMin && Nat.ble s.eMin s.eMax && Nat.ble s.eMax expCap && finiteM ss
+
+private def rowMaxM (box : List Slot) (src : Slot) (i : Nat) : List Nat -> Nat
+  | [] => 0
+  | j :: js =>
+    let rest := rowMaxM box src i js
+    match getSlot box j with
+    | none => rest
+    | some dst =>
+      bif Nat.beq i j || edgeExcluded src dst then rest
+      else
+        -- sigma < 2 * q^e and 3^20 exceeds primeCap.
+        let b := capDiv (sigmaPP src.q src.eMax) dst.p (20 * src.eMax + 2) 0
+        bif Nat.blt rest b then b else rest
+
+private def totalsM (box : List Slot) (js : List Nat) (i : Nat) :
+    List Slot -> Prod Nat Nat
+  | [] => (0, 0)
+  | s :: ss =>
+    let rest := totalsM box js (i + 1) ss
+    let need := bif inNatList i js then s.eMin else 0
+    (rowMaxM box s i js + rest.1, need + rest.2)
+
+private def checkLeafM (box : List Slot) (js : List Nat) : Bool :=
+  isOddPerfect && Nat.blt 0 js.length && strictSlotsBelow box.length js && finiteM box &&
+  let totals := totalsM box js 0 box
+  Nat.blt totals.1 totals.2
+
 private def checkLeafG (box : List Slot) (i j : Nat) : Bool :=
   (isOddPerfect || isUnitaryPerfect) &&
   Nat.blt i j && Nat.blt j box.length &&
@@ -650,6 +683,7 @@ private def checkTree (box : List Slot) (t : ATree) : Bool :=
   | .J r => checkLeafJ box r
   | .O r hs => checkLeafO box r hs
   | .C cut => checkLeafC box cut
+  | .M js => checkLeafM box js
   | .S ds => checkLeafS box ds
   | .SP i mid l r =>
     match splitPrime box i mid with
@@ -724,12 +758,12 @@ func (p *leanTreePacker) expression(node *TreeNode) string {
 			parts[i] = strconv.FormatUint(h, 10)
 		}
 		return "(ATree.O " + strconv.Itoa(node.Slot) + " [" + strings.Join(parts, ", ") + "])"
-	case "C":
+	case "C", "M":
 		parts := make([]string, len(node.Primes))
 		for i, j := range node.Primes {
 			parts[i] = strconv.FormatUint(j, 10)
 		}
-		return "(ATree.C [" + strings.Join(parts, ", ") + "])"
+		return "(ATree." + node.Kind + " [" + strings.Join(parts, ", ") + "])"
 	case "S":
 		w := p.witnesses[0]
 		p.witnesses = p.witnesses[1:]

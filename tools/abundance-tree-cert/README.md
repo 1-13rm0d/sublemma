@@ -307,7 +307,34 @@ Leaf kinds include:
 | `P` | (`odd_perfect` only) Ordered placement exclusion for a strictly increasing list of distinct forced odd primes `primes` (length `1..len(box)+1`), each with positive total valuation demand across fixed positive slots: rejects when the forward greedy cursor cannot place them into strictly increasing compatible slots respecting prime intervals, Euler eligibility, and finite exponent caps (`0` = unbounded); unused `slot`/`divisor`/`mid` must be `0`; Lean exports checker acceptance. |
 | `O` | (`odd_perfect` only) Order-restricted joint incoming prime multiplicity bound at a variable recipient `slot` (`3 <= Q <= q <= R`, `min_exp >= 1`, all other slots finitely bounded above by `P_i, E_i`) using a strictly increasing list `primes` of `1..8` distinct odd primes `< Q`: for every subset `S` of `primes` where `[Q, R]` contains an integer `1 mod (2 * prod S)`, drops fixed positive even-exponent sources whose `e + 1` factors entirely over `primes` with no factor in `S`, recomputes `J`'s discounted cap, and rejects if the maximum over retained subsets is `< min_exp`; unused `divisor`/`mid` must be `0`; Lean exports checker acceptance. |
 | `C` | (`odd_perfect` only) Directed divisor-sum cut exclusion using a nonempty proper strictly increasing list of zero-based slot indices in `primes`: excludes an outside-to-inside edge `i -> j` iff either finite source upper bounds satisfy `sigma(P_i, E_i) < L_j`, or the source has a fixed positive even exponent `e` and finite target interval `[L_j, H_j]` where no odd prime factor `l \| (e + 1)` satisfies `l in [L_j, H_j]` or `floor((H_j - 1) / (2l)) > floor((L_j - 2) / (2l))`; unused `slot`/`divisor`/`mid` must be `0`; Lean exports checker acceptance. |
+| `M` | (`odd_perfect` only) Competing recipients in a finite propagated box. Supply a nonempty, strictly increasing list of zero-based recipient indices in `primes`. The full set is allowed. Leave `slot`, `divisor` and `mid` zero and omit children. |
 | `S` | A fixed odd candidate is a sum of distinct proper divisors. Supply only `{"kind":"S"}` and enable `subset_sum`. The verifier reconstructs the witness. |
+
+For example, `{"kind":"M","primes":[12,13,14]}` asks whether three
+recipients together demand more prime copies than the sources can supply.
+Set `a[i,j]` to zero on the diagonal and on edges excluded by `C`.
+On every other edge use the raw `J` cap, without group discounts.
+For the listed set `S`, Go and Lean accept exactly when
+
+```
+sum_i max_{j in S} a[i,j] < sum_{j in S} min_exp[j].
+```
+
+Every source counts, including those in `S`. If a source supplies
+`m > 0` copies, their product divides its divisor sum and is at least
+the smallest recipient lower bound it actually supplies raised to `m`.
+This bounds `m` by the row maximum. Since `sigma(N) = 2N`, the odd
+recipient primes require at least the stated demand. Equality cannot
+exclude a box.
+
+After `C`, search uses deterministic Edmonds–Karp flow. Each recipient
+connects to the sink with its demand. For each distinct positive row
+level in increasing order, the source supplies the increment from the
+previous level (initially zero). The level connects to recipients at or
+above it with capacity one greater than total demand. For sink-side
+recipients, the required increments sum to each row maximum. Thus a cut
+below total demand gives a witness. Replay recomputes the inequality
+directly. Lean proves checker acceptance.
 
 For example, this pre-built certificate excludes an odd-weird search box
 using a single upper-bound leaf:

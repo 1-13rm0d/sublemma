@@ -828,6 +828,7 @@ private theorem tree_sound {box : List Slot} {t : ATree} (ht : checkTree box t =
   | J _ => contradiction
   | O _ _ => contradiction
   | C _ => contradiction
+  | M _ => contradiction
   | G i j =>
     -- Every valid G leaf satisfies 4 * r * B < m <= prime_j, which is impossible.
     exfalso

@@ -222,6 +222,17 @@
       "invoke_template": "go run ./physics-cert-pack -input {cert} -problem {problem} -login {login} -seq {seq} -out-dir {dir}"
     },
     {
+      "name": "premise-search",
+      "lang": "go",
+      "role": "utility",
+      "domain": "premise_retrieval",
+      "verify_mode": "none",
+      "input_format": "catalog_jsonl",
+      "keywords": ["premise search", "bm25", "jaccard", "retrieval", "catalog", "templates"],
+      "lean_constants": [],
+      "invoke_template": "go run ./premise-search --catalog {catalog} --toolchain {toolchain} --query {query}"
+    },
+    {
       "name": "prime-bound-cert",
       "lang": "go",
       "role": "certifier",

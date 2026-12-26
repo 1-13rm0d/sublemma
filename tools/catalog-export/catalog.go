@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,6 +61,7 @@ type ExportOptions struct {
 	MathstoreDB   string
 	OutPath       string
 	PythonBin     string
+	AllowLiveDB   bool
 }
 
 // ExportSummary summarizes a completed catalog export.
@@ -151,11 +151,44 @@ func ExportCatalog(opts ExportOptions) ([]CatalogEntry, ExportSummary, error) {
 		SchemaVersion: CatalogSchemaVersion,
 	}
 
+	if !opts.IncludeProofs {
+		opts.ProofsDir = ""
+	}
+	if opts.OutPath == "-" {
+		opts.OutPath = ""
+	}
+	for _, path := range []string{opts.RepoRoot, opts.LemmasDir, opts.ProofsDir, opts.MathstoreDB, opts.OutPath} {
+		if path != "" {
+			if err := checkComponents(path); err != nil {
+				return nil, summary, err
+			}
+		}
+	}
+	var rootToolchain string
+	if strings.TrimSpace(opts.RepoRoot) != "" {
+		for _, source := range []struct {
+			name string
+			dir  *string
+		}{{"lemmas", &opts.LemmasDir}, {"proofs", &opts.ProofsDir}} {
+			if *source.dir != "" || source.name == "proofs" && !opts.IncludeProofs {
+				continue
+			}
+			path := filepath.Join(opts.RepoRoot, source.name)
+			if _, err := os.Lstat(path); err == nil {
+				*source.dir = path
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, summary, err
+			}
+		}
+		var err error
+		rootToolchain, err = readToolchainFile(filepath.Join(opts.RepoRoot, "lean-toolchain"), opts.OutPath)
+		if err != nil {
+			return nil, summary, err
+		}
+	}
 	if strings.TrimSpace(opts.LemmasDir) == "" && strings.TrimSpace(opts.ProofsDir) == "" && strings.TrimSpace(opts.MathstoreDB) == "" {
 		return nil, summary, errors.New("at least one source (--lemmas-dir, --proofs-dir, or --mathstore-db) is required")
 	}
-
-	rootToolchain := readToolchainFile(filepath.Join(opts.RepoRoot, "lean-toolchain"))
 
 	var entries []CatalogEntry
 	if strings.TrimSpace(opts.LemmasDir) != "" {
@@ -177,7 +210,7 @@ func ExportCatalog(opts ExportOptions) ([]CatalogEntry, ExportSummary, error) {
 	}
 
 	if strings.TrimSpace(opts.MathstoreDB) != "" {
-		msEntries, msRows, err := exportMathstoreDB(opts.MathstoreDB, opts.PythonBin)
+		msEntries, msRows, err := exportMathstoreDB(opts)
 		if err != nil {
 			return nil, summary, fmt.Errorf("export mathstore %s: %w", opts.MathstoreDB, err)
 		}
@@ -203,6 +236,9 @@ func scanLeanTree(repoRoot, dir, origin, fallbackToolchain, outPath string) ([]C
 	if err != nil {
 		return nil, 0, err
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, fmt.Errorf("refusing symlink: %s", dir)
+	}
 	if !info.IsDir() {
 		return nil, 0, fmt.Errorf("%s is not a directory", dir)
 	}
@@ -214,13 +250,16 @@ func scanLeanTree(repoRoot, dir, origin, fallbackToolchain, outPath string) ([]C
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if name == ".lake" || name == ".git" || name == "build" {
+			if path != dir && (name == ".lake" || name == ".git" || name == "build") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing symlink in Lean tree: %s", path)
+		}
+		if name == "lean-toolchain" && outPath != "" && outPath != "-" {
+			return safefile.RejectAlias(path, outPath)
 		}
 		if strings.HasSuffix(name, ".lean") {
 			leanFiles = append(leanFiles, path)
@@ -251,8 +290,11 @@ func scanLeanTree(repoRoot, dir, origin, fallbackToolchain, outPath string) ([]C
 		shaHex := hex.EncodeToString(sum[:])
 
 		relPath := relSlash(repoRoot, path)
-		modName := deriveModuleName(dir, path, origin)
-		toolchain := nearestToolchain(path, dir, fallbackToolchain)
+		modName := deriveModuleName(dir, path)
+		toolchain, err := nearestToolchain(path, dir, fallbackToolchain, outPath)
+		if err != nil {
+			return nil, 0, err
+		}
 
 		parsed := ParseLeanSource(string(raw), ParseMeta{
 			Module:         modName,
@@ -281,49 +323,62 @@ func relSlash(repoRoot, path string) string {
 	return filepath.ToSlash(filepath.Clean(path))
 }
 
-func deriveModuleName(baseDir, filePath, origin string) string {
+func deriveModuleName(baseDir, filePath string) string {
 	rel, err := filepath.Rel(baseDir, filePath)
 	if err != nil {
 		rel = filepath.Base(filePath)
 	}
 	rel = filepath.ToSlash(rel)
 	rel = strings.TrimSuffix(rel, ".lean")
-	parts := strings.Split(rel, "/")
-	if origin == OriginSublemmaProof && len(parts) >= 2 {
-		// e.g. proofs/arxiv-2303-05723/Solution.lean -> arxiv-2303-05723.Solution
-		return strings.Join(parts, ".")
-	}
-	return strings.Join(parts, ".")
+	return strings.ReplaceAll(rel, "/", ".")
 }
 
-func nearestToolchain(filePath, stopDir, fallback string) string {
-	absStop, _ := filepath.Abs(stopDir)
-	cur, err := filepath.Abs(filepath.Dir(filePath))
-	if err != nil {
-		return fallback
+// Inspect the original spelling before Abs or Join can erase a symlink/.. pair.
+func checkComponents(path string) error {
+	for i := 0; i <= len(path); i++ {
+		if i == 0 || i < len(path) && !os.IsPathSeparator(path[i]) {
+			continue
+		}
+		info, err := os.Lstat(path[:i])
+		if errors.Is(err, os.ErrNotExist) && i == len(path) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if i < len(path) && !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("%s is not a directory", path[:i])
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink: %s", path[:i])
+		}
 	}
-	for {
-		if tc := readToolchainFile(filepath.Join(cur, "lean-toolchain")); tc != "" {
-			return tc
-		}
-		if cur == absStop {
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
-	return fallback
+	return nil
 }
 
-func readToolchainFile(path string) string {
+func nearestToolchain(filePath, stopDir, fallback, out string) (string, error) {
+	for cur := filepath.Dir(filePath); ; cur = filepath.Dir(cur) {
+		tc, err := readToolchainFile(filepath.Join(cur, "lean-toolchain"), out)
+		if err != nil || tc != "" {
+			return tc, err
+		}
+		if cur == filepath.Clean(stopDir) || cur == filepath.Dir(cur) {
+			return fallback, nil
+		}
+	}
+}
+
+func readToolchainFile(path, out string) (string, error) {
 	raw, exists, err := safefile.ReadRegularBounded(path, 4096, "lean-toolchain")
 	if err != nil || !exists {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(bytes.TrimSpace(raw)))
+	if out != "" && out != "-" {
+		if err := safefile.RejectAlias(path, out); err != nil {
+			return "", err
+		}
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func uniqueSorted(items []string) []string {

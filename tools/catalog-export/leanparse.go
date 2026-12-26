@@ -22,7 +22,7 @@ type ParseMeta struct {
 }
 
 type scopeFrame struct {
-	kind     string // "namespace" | "section"
+	kind     string // "namespace" | "section" | "mutual"
 	name     string
 	segments []string
 }
@@ -34,11 +34,8 @@ type rawDecl struct {
 	docstring    string
 	startByte    int
 	sigStartByte int
-	endByte      int
 	startLine    int
-	endLine      int
 	bodyTokStart int
-	bodyTokEnd   int
 	nameTokenIdx int
 }
 
@@ -53,6 +50,16 @@ var declKeywords = map[string]bool{
 	"instance":  true,
 	"axiom":     true,
 	"opaque":    true,
+}
+
+// Keep these separate from leanStopWords, which also includes tactic names
+// that can be valid declaration names.
+var structuralAndTermKeywords = map[string]bool{
+	"where": true, "by": true, "with": true, "let": true, "have": true,
+	"show": true, "from": true, "fun": true, "match": true, "if": true,
+	"then": true, "else": true, "do": true, "return": true, "for": true,
+	"in": true, "unless": true, "try": true, "catch": true, "finally": true,
+	"deriving": true, "extends": true, "nomatch": true, "forall": true, "exists": true,
 }
 
 var declModifiers = map[string]bool{
@@ -76,23 +83,44 @@ var importModifiers = map[string]bool{
 }
 
 var boundaryCommands = map[string]bool{
-	"namespace":  true,
-	"section":    true,
-	"end":        true,
-	"open":       true,
-	"variable":   true,
-	"universe":   true,
-	"set_option": true,
-	"attribute":  true,
-	"notation":   true,
-	"macro":      true,
-	"syntax":     true,
-	"elab":       true,
-	"initialize": true,
-	"export":     true,
-	"mutual":     true,
-	"module":     true,
-	"import":     true,
+	"example":                      true,
+	"infix":                        true,
+	"infixl":                       true,
+	"infixr":                       true,
+	"prefix":                       true,
+	"postfix":                      true,
+	"declare_syntax_cat":           true,
+	"run_cmd":                      true,
+	"run_elab":                     true,
+	"syntax_cat":                   true,
+	"macro_rules":                  true,
+	"elab_rules":                   true,
+	"universes":                    true,
+	"variables":                    true,
+	"include":                      true,
+	"omit":                         true,
+	"register_option":              true,
+	"builtin_initialize":           true,
+	"alias":                        true,
+	"notation3":                    true,
+	"initialize_simps_projections": true,
+	"namespace":                    true,
+	"section":                      true,
+	"end":                          true,
+	"open":                         true,
+	"variable":                     true,
+	"universe":                     true,
+	"set_option":                   true,
+	"attribute":                    true,
+	"notation":                     true,
+	"macro":                        true,
+	"syntax":                       true,
+	"elab":                         true,
+	"initialize":                   true,
+	"export":                       true,
+	"mutual":                       true,
+	"module":                       true,
+	"import":                       true,
 }
 
 // leanStopWords filters Lean keywords and common tactic names from constants_used
@@ -137,15 +165,9 @@ type codeTok struct {
 	text    string
 }
 
-// ParseLeanSource extracts top-level declarations from Lean 4 source text using
-// sublemma's internal/leanlex tokenizer.
-func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
+func lexSource(src string) ([]leanlex.Token, []codeTok, []string, []int) {
 	tokens := leanlex.Lex(src)
 	lineStarts := computeLineStarts(src)
-	totalLines := len(lineStarts)
-	if len(src) == 0 {
-		return nil
-	}
 
 	// Build a slice of non-comment code tokens alongside their original indices
 	// so we can easily look up doc comments immediately preceding declarations.
@@ -167,7 +189,7 @@ func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
 	// Pass 1: Extract imports.
 	var imports []string
 	for i := 0; i < len(code); i++ {
-		if code[i].col != 0 {
+		if i > 0 && code[i-1].line == code[i].line {
 			continue
 		}
 		idx := i
@@ -189,8 +211,13 @@ func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
 	}
 	imports = uniqueSorted(imports)
 
-	// Pass 2: Walk top-level statements at column 0 and bracket depth 0 to record
-	// scopes (namespace/section/end) and top-level declarations.
+	return tokens, code, imports, lineStarts
+}
+
+// ParseLeanSource extracts top-level declarations from Lean 4 source text using
+// sublemma's internal/leanlex tokenizer.
+func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
+	tokens, code, imports, lineStarts := lexSource(src)
 	var scopes []scopeFrame
 	var decls []rawDecl
 
@@ -198,98 +225,89 @@ func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
 	// so we know where each declaration ends.
 	type topMarker struct {
 		startByte int
-		startLine int
 		codeIdx   int
 	}
 	var markers []topMarker
 
+	indent := -1
 	depth := 0
 	for i := 0; i < len(code); i++ {
 		ct := code[i]
-		// Update bracket depth before checking col==0? No: check col==0 at current depth 0,
-		// then update depth across the statement.
-		if depth == 0 && ct.col == 0 {
-			// Skip leading @[...] attribute blocks and declaration modifiers to see
-			// what top-level form begins at this line.
-			stmtStartIdx := i
-			stmtStartByte := ct.tok.Start
-			stmtStartLine := ct.line
-			visibility := "public"
-			j := i
-			sawAttrOrMod := false
-			for j < len(code) {
-				if code[j].text == "@" && j+1 < len(code) && code[j+1].text == "[" {
-					sawAttrOrMod = true
-					j = skipBracketed(code, j+1, "[", "]")
-					continue
-				}
-				if code[j].tok.Kind == leanlex.TokenIdent && declModifiers[code[j].text] {
-					sawAttrOrMod = true
-					if code[j].text == "private" {
-						visibility = "private"
-					} else if code[j].text == "protected" {
-						visibility = "protected"
-					}
-					j++
-					continue
-				}
-				break
+		// Consider the first token on a command line. Deeper lines continue
+		// the current command until a scope opens a fresh layout.
+		if depth != 0 || i > 0 && code[i-1].line == ct.line || indent >= 0 && ct.col > indent && ct.text != "end" {
+			depth = adjustDepth(depth, ct.text)
+			continue
+		}
+		// Skip leading @[...] attribute blocks and declaration modifiers to see
+		// what top-level form begins at this line.
+		stmtStartIdx := i
+		stmtStartByte := ct.tok.Start
+		stmtStartLine := ct.line
+		visibility := "public"
+		j := i
+		sawAttrOrMod := false
+		for j < len(code) {
+			if code[j].text == "@" && j+1 < len(code) && code[j+1].text == "[" {
+				sawAttrOrMod = true
+				j = skipBracketed(code, j+1, "[", "]")
+				continue
 			}
-
-			if j < len(code) && code[j].tok.Kind == leanlex.TokenIdent {
-				kw := code[j].text
-				switch {
-				case kw == "namespace":
-					markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
-					if j+1 < len(code) && code[j+1].tok.Kind == leanlex.TokenIdent && code[j+1].line == code[j].line {
-						ns := code[j+1].text
-						segs := splitNamespace(ns)
-						scopes = append(scopes, scopeFrame{kind: "namespace", name: ns, segments: segs})
-					}
-					i = j
-				case kw == "section":
-					markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
-					secName := ""
-					if j+1 < len(code) && code[j+1].tok.Kind == leanlex.TokenIdent && code[j+1].line == code[j].line {
-						secName = code[j+1].text
-					}
-					scopes = append(scopes, scopeFrame{kind: "section", name: secName})
-					i = j
-				case kw == "end":
-					markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
-					endName := ""
-					if j+1 < len(code) && code[j+1].tok.Kind == leanlex.TokenIdent && code[j+1].line == code[j].line {
-						endName = code[j+1].text
-					}
-					scopes = popScope(scopes, endName)
-					i = j
-				case declKeywords[kw]:
-					markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
-					declName, nameIdx, sigStartByte := parseDeclName(src, code, j, kw, stmtStartLine, scopes)
-					doc := findPrecedingDocstring(src, tokens, code[stmtStartIdx].origIdx)
-					decls = append(decls, rawDecl{
-						declName:     declName,
-						declKind:     kw,
-						visibility:   visibility,
-						docstring:    doc,
-						startByte:    stmtStartByte,
-						sigStartByte: sigStartByte,
-						startLine:    stmtStartLine,
-						bodyTokStart: stmtStartIdx,
-						nameTokenIdx: nameIdx,
-					})
-					i = j
-				case boundaryCommands[kw] || sawAttrOrMod:
-					markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
-					i = j
+			if code[j].tok.Kind == leanlex.TokenIdent && declModifiers[code[j].text] {
+				sawAttrOrMod = true
+				if code[j].text == "private" {
+					visibility = "private"
+				} else if code[j].text == "protected" {
+					visibility = "protected"
 				}
-			} else if ct.text == "#" {
-				// Top-level commands like `#print`, `#check`, `#eval`.
-				markers = append(markers, topMarker{startByte: stmtStartByte, startLine: stmtStartLine, codeIdx: stmtStartIdx})
+				j++
+				continue
 			}
+			break
 		}
 
-		depth = adjustDepth(depth, code[i].text)
+		if j == len(code) {
+			break
+		}
+		kw := code[j].text
+		if !boundaryCommands[kw] && !declKeywords[kw] && kw != "#" && !sawAttrOrMod {
+			depth = adjustDepth(depth, ct.text)
+			continue
+		}
+		markers = append(markers, topMarker{startByte: stmtStartByte, codeIdx: stmtStartIdx})
+		indent = ct.col
+		i = j
+		switch kw {
+		case "namespace", "section", "mutual", "end":
+			name := ""
+			if kw != "mutual" && j+1 < len(code) && code[j+1].line == code[j].line && code[j+1].tok.Kind == leanlex.TokenIdent {
+				name = code[j+1].text
+			}
+			if kw == "end" {
+				scopes = popScope(scopes, name)
+			} else {
+				scopes = append(scopes, scopeFrame{kind: kw, name: name, segments: splitNamespace(name)})
+			}
+			indent = -1
+		default:
+			if !declKeywords[kw] {
+				depth = adjustDepth(depth, kw)
+				continue
+			}
+			declName, nameIdx, sigStartByte := parseDeclName(code, j, kw, stmtStartLine, scopes)
+			doc := findPrecedingDocstring(src, tokens, code[stmtStartIdx].origIdx)
+			decls = append(decls, rawDecl{
+				declName:     declName,
+				declKind:     kw,
+				visibility:   visibility,
+				docstring:    doc,
+				startByte:    stmtStartByte,
+				sigStartByte: sigStartByte,
+				startLine:    stmtStartLine,
+				bodyTokStart: stmtStartIdx,
+				nameTokenIdx: nameIdx,
+			})
+		}
 	}
 
 	// Pass 3: Resolve exact endByte / endLine / bodyTokEnd for each declaration
@@ -318,19 +336,18 @@ func ParseLeanSource(src string, meta ParseMeta) []CatalogEntry {
 		endLine := d.startLine
 		if endByte > 0 {
 			endLine, _ = byteToLineCol(lineStarts, endByte-1)
-		} else if totalLines > 0 {
-			endLine = totalLines
 		}
 		if endLine < d.startLine {
 			endLine = d.startLine
 		}
 		lineCount := endLine - d.startLine + 1
 
-		sigEndByte := findSignatureEnd(src, code, d.bodyTokStart, bodyTokEnd, d.declKind, d.sigStartByte, endByte)
+		sigEndByte := findSignatureEnd(code, d.bodyTokStart, bodyTokEnd, d.declKind, d.sigStartByte, endByte)
 		sigText := normalizeSignature(src, d.sigStartByte, sigEndByte)
 
-		binderVars := extractBinderVars(src, code, d.nameTokenIdx+1, bodyTokEnd, sigEndByte)
-		consts, hasSorry := extractConstantsAndSorry(code[d.bodyTokStart:bodyTokEnd], endByte, d.declName, binderVars)
+		tokStart := min(d.nameTokenIdx+1, bodyTokEnd)
+		binderVars := extractBinderVars(code, tokStart, bodyTokEnd, sigEndByte)
+		consts, hasSorry := extractConstantsAndSorry(code[tokStart:bodyTokEnd], endByte, d.declName, binderVars)
 
 		out = append(out, CatalogEntry{
 			SchemaVersion:  CatalogSchemaVersion,
@@ -430,16 +447,30 @@ func popScope(scopes []scopeFrame, endName string) []scopeFrame {
 	if endName == "" {
 		return scopes[:len(scopes)-1]
 	}
-	// Match top frame or unwind matching named frame cleanly.
-	for i := len(scopes) - 1; i >= 0; i-- {
-		if scopes[i].name == endName {
-			return scopes[:i]
+	// Consume only exact components at the top of the stack.
+	original := scopes
+	for len(scopes) > 0 {
+		n := len(scopes) - 1
+		frame := scopes[n]
+		if frame.name == endName {
+			return scopes[:n]
 		}
-		if scopes[i].kind == "namespace" && strings.HasSuffix(strings.Join(scopes[i].segments, "."), endName) {
-			return scopes[:i]
+		if frame.kind != "namespace" {
+			break
 		}
+		if strings.HasSuffix(frame.name, "."+endName) {
+			frame.name = strings.TrimSuffix(frame.name, "."+endName)
+			frame.segments = splitNamespace(frame.name)
+			scopes[n] = frame
+			return scopes
+		}
+		if !strings.HasSuffix(endName, "."+frame.name) {
+			break
+		}
+		endName = strings.TrimSuffix(endName, "."+frame.name)
+		scopes = scopes[:n]
 	}
-	return scopes[:len(scopes)-1]
+	return original
 }
 
 func qualifyName(scopes []scopeFrame, rawName string) string {
@@ -458,21 +489,18 @@ func qualifyName(scopes []scopeFrame, rawName string) string {
 	return strings.Join(prefix, ".") + "." + rawName
 }
 
-func parseDeclName(src string, code []codeTok, kwIdx int, kw string, startLine int, scopes []scopeFrame) (string, int, int) {
+func parseDeclName(code []codeTok, kwIdx int, kw string, startLine int, scopes []scopeFrame) (string, int, int) {
 	next := kwIdx + 1
-	// Skip optional universe parameter list `.{u, v}` attached to a name or keyword.
-	if kw == "instance" {
-		// Anonymous instance: `instance : Foo` or `instance {α} [Bar α] : Foo`
-		if next < len(code) && code[next].tok.Kind == leanlex.TokenIdent &&
-			next+1 < len(code) && (code[next+1].text == ":" || code[next+1].text == "(" || code[next+1].text == "{" || code[next+1].text == "[" || code[next+1].text == "⦃" || code[next+1].text == ":=" || code[next+1].text == "where") {
-			return qualifyName(scopes, code[next].text), next, code[next].tok.End
-		}
-		return qualifyName(scopes, fmt.Sprintf("<anonymous_instance@L%d>", startLine)), kwIdx, code[kwIdx].tok.End
+	if kw == "instance" && next+3 < len(code) && code[next].text == "(" && code[next+1].text == "priority" && code[next+2].text == ":" && code[next+3].text == "=" {
+		next = skipBracketed(code, next, "(", ")")
 	}
 	if next < len(code) && code[next].tok.Kind == leanlex.TokenIdent {
-		return qualifyName(scopes, code[next].text), next, code[next].tok.End
+		name := code[next].text
+		if !declKeywords[name] && !boundaryCommands[name] && !declModifiers[name] && !structuralAndTermKeywords[name] {
+			return qualifyName(scopes, name), next, code[next].tok.End
+		}
 	}
-	return qualifyName(scopes, fmt.Sprintf("<anonymous_%s@L%d>", kw, startLine)), kwIdx, code[kwIdx].tok.End
+	return qualifyName(scopes, fmt.Sprintf("<anonymous_%s@L%d>", kw, startLine)), next - 1, code[next-1].tok.End
 }
 
 func findPrecedingDocstring(src string, tokens []leanlex.Token, stmtOrigIdx int) string {
@@ -484,7 +512,7 @@ func findPrecedingDocstring(src string, tokens []leanlex.Token, stmtOrigIdx int)
 		return ""
 	}
 	raw := src[prev.Start:prev.End]
-	if !strings.HasPrefix(raw, "/--") || !strings.HasSuffix(raw, "-/") {
+	if prev.Unclosed || len(raw) < 5 || !strings.HasPrefix(raw, "/--") || !strings.HasSuffix(raw, "-/") {
 		return ""
 	}
 	// Only attach if no blank line separates the docstring from the declaration.
@@ -539,8 +567,12 @@ func trimTrailingBlankBytes(src string, minPos, endPos int) int {
 	return endPos
 }
 
-func findSignatureEnd(src string, code []codeTok, tokStart, tokEnd int, declKind string, sigStartByte, declEndByte int) int {
-	depth := 0
+func findSignatureEnd(code []codeTok, tokStart, tokEnd int, declKind string, sigStartByte, declEndByte int) int {
+	depth, pending := 0, 0
+	// Match alternatives belong to the result type. A later dedented
+	// pattern starts the declaration's own equations.
+	inMatch := false
+	armIndent := -1
 	for k := tokStart; k < tokEnd; k++ {
 		ct := code[k]
 		if ct.tok.Start < sigStartByte {
@@ -550,15 +582,31 @@ func findSignatureEnd(src string, code []codeTok, tokStart, tokEnd int, declKind
 			break
 		}
 		if depth == 0 {
+			switch ct.text {
+			case "let", "have", "letI", "haveI":
+				pending++
+			case "match":
+				inMatch = true
+			}
 			// Lean lexes `:=` as two `TokenOther` tokens (`:` and `=`) with adjacent byte spans.
 			if ct.text == ":" && k+1 < tokEnd && code[k+1].text == "=" && code[k+1].tok.Start == ct.tok.End {
-				return ct.tok.Start
+				if pending == 0 {
+					return ct.tok.Start
+				}
+				pending--
 			}
 			if ct.tok.Kind == leanlex.TokenIdent && ct.text == "where" {
 				return ct.tok.Start
 			}
-			if declKind == "inductive" && ct.text == "|" {
-				return ct.tok.Start
+			if ct.text == "|" {
+				atStart := k == 0 || code[k-1].line < ct.line
+				if inMatch && (armIndent < 0 || !atStart || ct.col >= armIndent) {
+					if armIndent < 0 {
+						armIndent = ct.col
+					}
+				} else if declKind == "inductive" || equationHead(code[k:tokEnd]) {
+					return ct.tok.Start
+				}
 			}
 		}
 		depth = adjustDepth(depth, ct.text)
@@ -566,21 +614,43 @@ func findSignatureEnd(src string, code []codeTok, tokStart, tokEnd int, declKind
 	return declEndByte
 }
 
-func normalizeSignature(src string, startByte, endByte int) string {
-	if startByte < 0 {
-		startByte = 0
+// A clause has a pattern followed by a top-level =>. A second bar
+// (as in |x|) or a declaration assignment rules it out.
+func equationHead(code []codeTok) bool {
+	depth := 0
+	for i := 1; i+1 < len(code); i++ {
+		t := code[i]
+		if depth == 0 {
+			if t.text == "|" || t.text == "fun" || t.text == "match" || t.text == ":" && code[i+1].text == "=" {
+				return false
+			}
+			if t.text == "=" && code[i+1].text == ">" && t.tok.End == code[i+1].tok.Start {
+				return true
+			}
+		}
+		depth = adjustDepth(depth, t.text)
 	}
-	if endByte > len(src) {
-		endByte = len(src)
-	}
-	if endByte <= startByte {
+	return false
+}
+
+func normalizeSignature(src string, start, end int) string {
+	if end <= start {
 		return ""
 	}
-	chunk := leanlex.BlankComments(src[startByte:endByte], leanlex.BlankOptions{
-		MultilineStrings: true,
-		FullCharLiterals: true,
-	})
-	return collapseSpaces(chunk)
+	chunk := src[start:end]
+	var b strings.Builder
+	last := 0
+	for _, t := range leanlex.Lex(chunk) {
+		if t.Kind == leanlex.TokenBlockComment || t.Kind == leanlex.TokenLineComment {
+			continue
+		}
+		if b.Len() > 0 && t.Start > last {
+			b.WriteByte(' ')
+		}
+		b.WriteString(chunk[t.Start:t.End])
+		last = t.End
+	}
+	return b.String()
 }
 
 func collapseSpaces(s string) string {
@@ -590,40 +660,28 @@ func collapseSpaces(s string) string {
 // extractBinderVars captures parameter names bound in `(x y : T)`, `{x : T}`,
 // or `⦃x : T⦄` binders inside a declaration's signature so they do not pollute
 // constants_used.
-func extractBinderVars(src string, code []codeTok, startIdx, endIdx, sigEndByte int) map[string]bool {
-	vars := make(map[string]bool)
+func extractBinderVars(code []codeTok, start, end, sigEnd int) map[string]bool {
+	vars := map[string]bool{}
 	depth := 0
-	inBinderHead := false
-	for k := startIdx; k < endIdx; k++ {
-		ct := code[k]
-		if ct.tok.Start >= sigEndByte {
-			break
-		}
-		switch ct.text {
-		case "(", "{", "⦃":
-			if depth == 0 {
-				inBinderHead = true
+	for i := start; i < end && code[i].tok.Start < sigEnd; i++ {
+		t := code[i].text
+		if depth == 0 {
+			if t == ":" {
+				break
 			}
-			depth++
-		case "[":
-			depth++
-			inBinderHead = false
-		case ")", "}", "⦄", "]":
-			if depth > 0 {
-				depth--
-			}
-			if depth == 0 {
-				inBinderHead = false
-			}
-		case ":":
-			if depth == 1 {
-				inBinderHead = false
-			}
-		default:
-			if depth == 1 && inBinderHead && ct.tok.Kind == leanlex.TokenIdent && !strings.Contains(ct.text, ".") {
-				vars[ct.text] = true
+			if t == "(" || t == "{" || t == "[" || t == "⦃" {
+				j := i + 1
+				for j < end && code[j].tok.Kind == leanlex.TokenIdent && !strings.Contains(code[j].text, ".") {
+					j++
+				}
+				if j < end && code[j].text == ":" {
+					for _, v := range code[i+1 : j] {
+						vars[v.text] = true
+					}
+				}
 			}
 		}
+		depth = adjustDepth(depth, t)
 	}
 	return vars
 }
@@ -644,10 +702,10 @@ func extractConstantsAndSorry(toks []codeTok, declEndByte int, selfDeclName stri
 			continue
 		}
 		id := ct.text
-		if id == "sorry" || id == "admit" || id == "sorryAx" {
+		if id == "sorry" || id == "admit" || strings.TrimPrefix(id, "_root_.") == "sorryAx" {
 			hasSorry = true
 		}
-		if id == selfDeclName || id == selfShort {
+		if bare := strings.TrimPrefix(id, "_root_."); bare == selfDeclName || bare == selfShort {
 			continue
 		}
 		if leanStopWords[id] || binderVars[id] {

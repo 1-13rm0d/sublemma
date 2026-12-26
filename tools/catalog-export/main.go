@@ -22,6 +22,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	var (
+		force, live   bool
 		repoRoot      string
 		lemmasDir     string
 		proofsDir     string
@@ -31,11 +32,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		pythonBin     string
 		printSummary  bool
 	)
-	fs.StringVar(&repoRoot, "repo-root", ".", "Sublemma repository root (used to resolve relative paths and default lemmas/proofs directories)")
+	fs.StringVar(&repoRoot, "repo-root", ".", "Sublemma repository root (used for default lemmas/proofs directories)")
 	fs.StringVar(&lemmasDir, "lemmas-dir", "", "Directory of reusable Lean lemmas (defaults to <repo-root>/lemmas if present)")
 	fs.StringVar(&proofsDir, "proofs-dir", "", "Directory of standalone Lean proofs (defaults to <repo-root>/proofs if present and --include-proofs=true)")
 	fs.BoolVar(&includeProofs, "include-proofs", true, "Include standalone proofs from proofs/ when present")
 	fs.StringVar(&mathstoreDB, "mathstore-db", "", "Optional path to mathstore.db (opened strictly read-only via mode=ro and PRAGMA query_only=ON)")
+	fs.BoolVar(&force, "force", false, "Replace an existing output file")
+	fs.BoolVar(&live, "allow-live-db", false, "Allow ordinary SQLite reader locks and WAL sidecars")
 	fs.StringVar(&outPath, "out", "-", "Output JSONL file path ('-' writes to stdout)")
 	fs.StringVar(&pythonBin, "python", "python3", "Python 3 executable used for stdlib read-only sqlite3 queries")
 	fs.BoolVar(&printSummary, "summary", false, "Emit export summary JSON to stderr")
@@ -48,32 +51,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	// Auto-resolve default lemmas/ and proofs/ directories only when repo-root is non-empty
-	// and explicit overrides were not supplied.
-	if strings.TrimSpace(repoRoot) != "" {
-		if lemmasDir == "" {
-			cand := filepath.Join(repoRoot, "lemmas")
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				lemmasDir = cand
-			}
-		}
-		if includeProofs && proofsDir == "" {
-			cand := filepath.Join(repoRoot, "proofs")
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				proofsDir = cand
-			}
-		}
-	}
-
-	writeToFile := outPath != "" && outPath != "-"
-	if writeToFile && strings.TrimSpace(mathstoreDB) != "" {
-		if err := safefile.RejectAlias(mathstoreDB, outPath); err != nil {
-			fmt.Fprintf(stderr, "catalog-export: %v\n", err)
-			return 1
-		}
-	}
-
 	entries, summary, err := ExportCatalog(ExportOptions{
+		AllowLiveDB:   live,
 		RepoRoot:      repoRoot,
 		LemmasDir:     lemmasDir,
 		ProofsDir:     proofsDir,
@@ -87,24 +66,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	var buf bytes.Buffer
-	if err := EncodeJSONL(&buf, entries); err != nil {
-		fmt.Fprintf(stderr, "catalog-export: %v\n", err)
+	if outPath == "" || outPath == "-" {
+		err = EncodeJSONL(stdout, entries)
+	} else {
+		err = publishCatalog(outPath, entries, force, strings.TrimSpace(mathstoreDB) != "")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "catalog-export: write %s: %v\n", outPath, err)
 		return 1
 	}
-
-	if writeToFile {
-		if err := safefile.WriteAtomic(outPath, buf.Bytes(), 0o644); err != nil {
-			fmt.Fprintf(stderr, "catalog-export: write %s: %v\n", outPath, err)
-			return 1
-		}
-	} else {
-		if _, err := stdout.Write(buf.Bytes()); err != nil {
-			fmt.Fprintf(stderr, "catalog-export: write stdout: %v\n", err)
-			return 1
-		}
-	}
-
 	if printSummary {
 		raw, err := json.Marshal(summary)
 		if err == nil {
@@ -112,4 +82,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// PublishAtomic needs a single byte slice. Bound the staging buffer for file exports.
+type stagingBuffer struct{ bytes.Buffer }
+
+func (b *stagingBuffer) Write(p []byte) (int, error) {
+	if len(p) > 256<<20-b.Len() {
+		return 0, fmt.Errorf("catalog exceeds 256 MiB file limit")
+	}
+	return b.Buffer.Write(p)
+}
+
+func publishCatalog(path string, entries []CatalogEntry, force, private bool) error {
+	mode := os.FileMode(0644)
+	if private {
+		mode = 0600
+	}
+	if info, err := os.Lstat(path); err == nil && force {
+		mode &= info.Mode().Perm()
+		// PublishAtomic treats zero as a request for its public default.
+		if mode == 0 {
+			return fmt.Errorf("cannot preserve restrictive permissions on %s", path)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	var buf stagingBuffer
+	if err := EncodeJSONL(&buf, entries); err != nil {
+		return err
+	}
+	// The original components were inspected before resolving relative paths.
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	return safefile.PublishAtomic(abs, buf.Bytes(), safefile.PublishOptions{Mode: mode, Force: force})
 }

@@ -161,7 +161,7 @@ func TestExportMathstoreReadOnlyAndImmutable(t *testing.T) {
 	}
 
 	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "mathstore.db")
+	dbPath := filepath.Join(t.TempDir(), "mathstore.db")
 
 	createPy := `
 import sqlite3, sys
@@ -204,7 +204,7 @@ conn.execute(
 )
 conn.execute(
     "INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ("0123456789abcdef0123456789abcdef", "demo-01", "proof", lean_src, "leanprover/lean4:v4.35.0-rc2", '["propext","Quot.sound"]', 1, "unit-test", "2026-12-26T00:00:00Z"),
+    ("0123456789abcdef"*4, "demo-01", "proof", lean_src, "leanprover/lean4:v4.35.0-rc2", '["propext","Quot.sound"]', 1, "unit-test", "2026-12-26T00:00:00Z"),
 )
 conn.commit()
 conn.close()
@@ -218,6 +218,10 @@ conn.close()
 	if err := os.Chmod(dbPath, 0o444); err != nil {
 		t.Fatalf("chmod 0444: %v", err)
 	}
+	if err := os.Chmod(filepath.Dir(dbPath), 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(dbPath), 0755)
 	beforeBytes, err := os.ReadFile(dbPath)
 	if err != nil {
 		t.Fatalf("read db before: %v", err)
@@ -267,6 +271,7 @@ conn.close()
 		t.Fatalf("non-deterministic JSONL output:\nrun1=%s\nrun2=%s", b1, b2)
 	}
 
+	checkMode(t, outFile1, 0600)
 	entries := decodeJSONL(t, b1)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(entries))
@@ -308,23 +313,21 @@ func TestFailClosedOnInvalidInputs(t *testing.T) {
 
 	// 2. Symlink DB must be refused.
 	realFile := filepath.Join(tmpDir, "real.db")
-	if err := os.WriteFile(realFile, []byte("not-a-db"), 0o644); err != nil {
-		t.Fatalf("write realFile: %v", err)
-	}
+	fixture(t, realFile, "")
 	linkDB := filepath.Join(tmpDir, "link.db")
 	if err := os.Symlink(realFile, linkDB); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"--repo-root", "", "--include-proofs=false", "--mathstore-db", linkDB}, &stdout, &stderr); code == 0 {
+	if code := run([]string{"--repo-root", "", "--include-proofs=false", "--mathstore-db", linkDB}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "symlink") {
 		t.Fatalf("expected non-zero exit for symlink DB")
 	}
 
 	// 3. --out aliasing --mathstore-db must be refused.
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"--repo-root", "", "--include-proofs=false", "--mathstore-db", realFile, "--out", realFile}, &stdout, &stderr); code == 0 {
+	if code := run([]string{"--repo-root", "", "--include-proofs=false", "--mathstore-db", realFile, "--out", realFile}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "aliases input") {
 		t.Fatalf("expected non-zero exit when --out aliases --mathstore-db")
 	}
 
@@ -354,10 +357,27 @@ func decodeJSONL(t *testing.T, data []byte) []CatalogEntry {
 	t.Helper()
 	var out []CatalogEntry
 	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 65536), 64<<20)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		for keys, sample := range map[string]any{
+			"decl_name decl_kind visibility module origin type_signature lean_toolchain source_path source_sha256": "",
+			"schema_version line_count start_line end_line":                                                        float64(0),
+			"axioms_verified has_sorry":                                                                            false,
+			"constants_used imports axioms":                                                                        []any{},
+		} {
+			for _, key := range strings.Fields(keys) {
+				if reflect.TypeOf(record[key]) != reflect.TypeOf(sample) {
+					t.Fatalf("missing or mistyped %s: %v", key, record)
+				}
+			}
 		}
 		var e CatalogEntry
 		if err := json.Unmarshal(line, &e); err != nil {

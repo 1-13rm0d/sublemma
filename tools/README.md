@@ -13,6 +13,7 @@
 | [circuit-resynth](circuit-resynth/) | Go | Shrink existing fan-in-two Lean `Circuit` witnesses via convex-window SAT resynthesis and full truth-table replay. |
 | [circuit-search](circuit-search/) | Go | Anytime bit-parallel CGP/SA + UCB1 + ODC Boolean circuit witness synthesizer for 6-input full and promise truth tables. |
 | [circuit-synth](circuit-synth/) | Go | Bounded fan-in-two AND/OR/NOT circuit synthesis from truth tables via SAT CEGAR and graph edge-function constructions. |
+| [consolidate-scan](consolidate-scan/) | Go | Rank cross-problem Lean helper matches from catalog-export JSONL and separate existing library matches. |
 | [cube-packing-screen](cube-packing-screen/) | Go | Pair-hull packing certificate generator, verifier, positive-draw falsifier, and Lean 4 emitter for up to 6-bit subcube covers. |
 | [cyclotomic-square-sweep](cyclotomic-square-sweep/) | Go | Exhaustive modular QR sieve and exact `math/big` square check for cyclotomic polynomials `Φ_d(x)`. |
 | [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |

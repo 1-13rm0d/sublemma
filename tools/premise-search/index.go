@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/1-13rm0d/sublemma/tools/internal/safefile"
 )
@@ -56,6 +57,114 @@ type Index struct {
 	TermIDF       map[string]float64
 	ConstPostings map[string][]uint32
 	ConstIDF      map[string]float64
+
+	scratchPool sync.Pool // unexported: ignored by encoding/gob
+}
+
+type searchScratch struct {
+	bm25     []float64
+	inter    []float64
+	seen     []uint32
+	gen      uint32
+	touched  []uint32
+	eligible []uint32
+}
+
+func (idx *Index) acquireScratch(nDocs int) *searchScratch {
+	if raw := idx.scratchPool.Get(); raw != nil {
+		sc := raw.(*searchScratch)
+		if len(sc.bm25) == nDocs {
+			if sc.gen == math.MaxUint32 {
+				clear(sc.seen)
+				sc.gen = 0
+			}
+			sc.gen++
+			sc.touched = sc.touched[:0]
+			sc.eligible = sc.eligible[:0]
+			return sc
+		}
+	}
+	return &searchScratch{
+		bm25:     make([]float64, nDocs),
+		inter:    make([]float64, nDocs),
+		seen:     make([]uint32, nDocs),
+		gen:      1,
+		touched:  make([]uint32, 0, 1024),
+		eligible: make([]uint32, 0, 1024),
+	}
+}
+
+func (idx *Index) releaseScratch(sc *searchScratch) {
+	for _, docID := range sc.touched {
+		sc.bm25[docID] = 0
+		sc.inter[docID] = 0
+	}
+	sc.touched = sc.touched[:0]
+	sc.eligible = sc.eligible[:0]
+	idx.scratchPool.Put(sc)
+}
+
+type scoredDoc struct {
+	docID   uint32
+	score   float64
+	rawBM25 float64
+	jaccard float64
+}
+
+func scoredDocBetter(docs []DocRecord, a, b scoredDoc) bool {
+	if a.score != b.score {
+		return a.score > b.score
+	}
+	da, db := &docs[a.docID], &docs[b.docID]
+	pa, pb := originPriority(da.Origin), originPriority(db.Origin)
+	if pa != pb {
+		return pa < pb
+	}
+	if da.DeclName != db.DeclName {
+		return da.DeclName < db.DeclName
+	}
+	if da.Module != db.Module {
+		return da.Module < db.Module
+	}
+	if da.SourcePath != db.SourcePath {
+		return da.SourcePath < db.SourcePath
+	}
+	if da.SourceSHA256 != db.SourceSHA256 {
+		return da.SourceSHA256 < db.SourceSHA256
+	}
+	return a.docID < b.docID
+}
+
+// siftDownWorst maintains a min-heap where heap[0] is the worst candidate
+// (least preferred according to scoredDocBetter) among the current top-K.
+func siftDownWorst(docs []DocRecord, h []scoredDoc, i int) {
+	n := len(h)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			return
+		}
+		worst := left
+		if right := left + 1; right < n && scoredDocBetter(docs, h[left], h[right]) {
+			worst = right
+		}
+		if !scoredDocBetter(docs, h[i], h[worst]) {
+			return
+		}
+		h[i], h[worst] = h[worst], h[i]
+		i = worst
+	}
+}
+
+func siftUpWorst(docs []DocRecord, h []scoredDoc, i int) {
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !scoredDocBetter(docs, h[parent], h[i]) {
+			return
+		}
+		h[parent], h[i] = h[i], h[parent]
+		i = parent
+	}
 }
 
 // BuildOptions controls hygiene filtering during index construction.
@@ -421,29 +530,41 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 	}
 	sort.Strings(sortedQTerms)
 
-	// Accumulate BM25 scores in sorted term order for deterministic IEEE-754 sums.
-	bm25Scores := make(map[uint32]float64, 256)
+	// Accumulate BM25 scores and IDF-weighted Jaccard intersections using
+	// pooled flat arrays (zero per-query map hashing) in sorted term order
+	// for deterministic IEEE-754 sums.
+	sc := idx.acquireScratch(len(idx.Docs))
+
+	bm25Scores := sc.bm25
+	constInter := sc.inter
+	seen := sc.seen
+	gen := sc.gen
+	touched := sc.touched
+
 	avgDL := idx.AvgDocLen
 	if avgDL <= 0 {
 		avgDL = 1.0
 	}
+	invAvgDL := bm25B / avgDL
+	baseK1 := bm25K1 * (1.0 - bm25B)
 	for _, term := range sortedQTerms {
 		plist := idx.Postings[term]
 		if len(plist) == 0 {
 			continue
 		}
 		idf := idx.TermIDF[term]
+		idfScale := idf * (bm25K1 + 1.0)
 		for _, p := range plist {
-			dl := float64(idx.Docs[p.DocID].DocLen)
+			docID := p.DocID
+			if seen[docID] != gen {
+				seen[docID] = gen
+				touched = append(touched, docID)
+			}
 			tf := float64(p.TF)
-			num := tf * (bm25K1 + 1.0)
-			den := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgDL))
-			bm25Scores[p.DocID] += idf * (num / den)
+			bm25Scores[docID] += idfScale * tf / (tf + baseK1 + bm25K1*float64(idx.Docs[docID].DocLen)*invAvgDL)
 		}
 	}
 
-	// Accumulate IDF-weighted Jaccard intersection over query Lean constants.
-	constInter := make(map[uint32]float64, 256)
 	var queryConstWeightSum float64
 	for _, c := range qConsts {
 		w, ok := idx.ConstIDF[c]
@@ -452,23 +573,19 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 		}
 		queryConstWeightSum += w
 		for _, docID := range idx.ConstPostings[c] {
+			if seen[docID] != gen {
+				seen[docID] = gen
+				touched = append(touched, docID)
+			}
 			constInter[docID] += w
 		}
 	}
-
-	// Candidate union of BM25 and constant-overlap hits.
-	candSet := make(map[uint32]struct{}, len(bm25Scores)+len(constInter))
-	for docID := range bm25Scores {
-		candSet[docID] = struct{}{}
-	}
-	for docID := range constInter {
-		candSet[docID] = struct{}{}
-	}
+	sc.touched = touched
 
 	// Filter candidates and compute max BM25 among eligible candidates for normalization.
-	eligible := make([]uint32, 0, len(candSet))
 	var maxBM25 float64
-	for docID := range candSet {
+	eligible := sc.eligible[:0]
+	for _, docID := range touched {
 		doc := &idx.Docs[docID]
 		if doc.ProblemID != "" && req.ExcludeProblemIDs[doc.ProblemID] {
 			continue
@@ -484,13 +601,19 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 			maxBM25 = s
 		}
 	}
+	sc.eligible = eligible
 
-	hits := make([]SearchHit, 0, len(eligible))
+	// Maintain bounded top-K min-heap of scoredDoc (avoids allocating/sorting all hits).
+	heapCap := topK
+	if len(eligible) < heapCap {
+		heapCap = len(eligible)
+	}
+	topHeap := make([]scoredDoc, 0, heapCap)
 	for _, docID := range eligible {
 		doc := &idx.Docs[docID]
 		rawBM25 := bm25Scores[docID]
 		var normBM25 float64
-		if maxBM25 > 0 {
+		if rawBM25 > 0 && maxBM25 > 0 {
 			normBM25 = rawBM25 / maxBM25
 		}
 		var jaccard float64
@@ -508,57 +631,50 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 		if combined <= 0 {
 			continue
 		}
+		cand := scoredDoc{
+			docID:   docID,
+			score:   math.Round(combined*1e6) / 1e6,
+			rawBM25: rawBM25,
+			jaccard: jaccard,
+		}
+		if len(topHeap) < topK {
+			topHeap = append(topHeap, cand)
+			siftUpWorst(idx.Docs, topHeap, len(topHeap)-1)
+		} else if scoredDocBetter(idx.Docs, cand, topHeap[0]) {
+			topHeap[0] = cand
+			siftDownWorst(idx.Docs, topHeap, 0)
+		}
+	}
+
+	// Deterministic final order: score desc, origin priority asc, decl_name asc,
+	// module asc, source_path asc, source_sha256 asc, docID asc.
+	sort.Slice(topHeap, func(i, j int) bool {
+		return scoredDocBetter(idx.Docs, topHeap[i], topHeap[j])
+	})
+
+	hits := make([]SearchHit, len(topHeap))
+	for i, w := range topHeap {
+		doc := &idx.Docs[w.docID]
 		crossTC := doc.Origin == originSublemmaLemma && doc.LeanToolchain != canonicalTC
-		hits = append(hits, SearchHit{
+		hits[i] = SearchHit{
+			Rank:           i + 1,
 			DeclName:       doc.DeclName,
 			DeclKind:       doc.DeclKind,
 			Module:         doc.Module,
 			Origin:         doc.Origin,
 			LeanToolchain:  doc.LeanToolchain,
 			CrossToolchain: crossTC,
-			Score:          math.Round(combined*1e6) / 1e6,
-			BM25Score:      math.Round(rawBM25*1e6) / 1e6,
-			JaccardScore:   math.Round(jaccard*1e6) / 1e6,
+			Score:          w.score,
+			BM25Score:      math.Round(w.rawBM25*1e6) / 1e6,
+			JaccardScore:   math.Round(w.jaccard*1e6) / 1e6,
 			TypeSignature:  doc.TypeSignature,
 			SourcePath:     doc.SourcePath,
 			SourceSHA256:   doc.SourceSHA256,
 			ProblemID:      doc.ProblemID,
-			docID:          docID,
-		})
+			docID:          w.docID,
+		}
 	}
-
-	// Deterministic tie-breaking: score desc, origin priority asc, decl_name asc,
-	// module asc, source_path asc, source_sha256 asc, docID asc.
-	sort.Slice(hits, func(i, j int) bool {
-		a, b := hits[i], hits[j]
-		if a.Score != b.Score {
-			return a.Score > b.Score
-		}
-		pa, pb := originPriority(a.Origin), originPriority(b.Origin)
-		if pa != pb {
-			return pa < pb
-		}
-		if a.DeclName != b.DeclName {
-			return a.DeclName < b.DeclName
-		}
-		if a.Module != b.Module {
-			return a.Module < b.Module
-		}
-		if a.SourcePath != b.SourcePath {
-			return a.SourcePath < b.SourcePath
-		}
-		if a.SourceSHA256 != b.SourceSHA256 {
-			return a.SourceSHA256 < b.SourceSHA256
-		}
-		return a.docID < b.docID
-	})
-
-	if len(hits) > topK {
-		hits = hits[:topK]
-	}
-	for i := range hits {
-		hits[i].Rank = i + 1
-	}
+	idx.releaseScratch(sc)
 	return hits, nil
 }
 

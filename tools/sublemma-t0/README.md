@@ -41,9 +41,13 @@ errors exit nonzero. An escalation is a successful CLI run.
    No match produces `skipped_no_match`.
 3. `certifier_dispatch` selects at most one qualifying certifier or screen.
    Only dispatchable roles participate. Without a tool artifact, `lean_probe`
-   can fill a single theorem or lemma ending in `:= by sorry`, trying
-   `omega`, `decide`, `bv_decide` and `grind` in order with verification.
-4. `kernel_verify` rechecks hygiene, requires one identifiable public target
+   can fill a unique public `theorem` or `lemma` ending in `:= by sorry`
+   (including when preceded by proved helper definitions or lemmas), trying
+   `omega`, `decide`, `bv_decide` and `grind` in order. Against `--lean-url`,
+   each probe first pre-screens via `POST /check` and only invokes strict
+   isolated `POST /certify` when `/check` reports `{"ok":true}` (falling back
+   fail-closed to `/certify` if `/check` returns HTTP 404/405/501).
+4. `kernel_verify` rechecks hygiene, requires an unambiguous public target
    and rejects proof holes and compiler shortcuts. Local Lean must report
    the target's axioms via `#print axioms`. Remote verification posts
    `lean_code` and `target_decl` to `/certify` and requires HTTP 200 with

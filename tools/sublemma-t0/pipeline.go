@@ -20,6 +20,9 @@ type ToolRunner interface {
 type Verifier interface {
 	Verify(context.Context, string, string) ([]string, error)
 }
+type ProbeChecker interface {
+	CheckProbe(context.Context, string, string) (bool, error)
+}
 type stage struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -49,14 +52,56 @@ type analysis struct {
 var forbidden = regexp.MustCompile(`\b(sorry|admit|sorryAx|native_decide|ofReduceBool|trustCompiler)\b`)
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$`)
 
+type declInfo struct {
+	name    string
+	wordIdx int
+}
+
 func audit(src string, artifact bool) (analysis, error) {
+	return auditTarget(src, artifact, "")
+}
+
+func declSorryHole(words []string, wordStarts []int, start, end int) (int, bool) {
+	trimmedEnd := end
+	for trimmedEnd > start {
+		if words[trimmedEnd-1] == "end" {
+			trimmedEnd--
+			continue
+		}
+		if trimmedEnd-2 >= start && words[trimmedEnd-2] == "end" && identifier.MatchString(words[trimmedEnd-1]) {
+			trimmedEnd -= 2
+			continue
+		}
+		break
+	}
+	// Minimum valid form: theorem <name> : <type> : = by sorry (>= 6 tokens, or >= 6 with type token).
+	if trimmedEnd-start < 6 {
+		return -1, false
+	}
+	if words[trimmedEnd-4] != ":" || words[trimmedEnd-3] != "=" || words[trimmedEnd-2] != "by" || words[trimmedEnd-1] != "sorry" {
+		return -1, false
+	}
+	for _, w := range words[start+2 : trimmedEnd-4] {
+		switch w {
+		case "theorem", "lemma", "example", "def", "abbrev", "instance", "axiom", "opaque",
+			"structure", "class", "inductive", "private", "protected", "namespace", "section", "end":
+			return -1, false
+		}
+	}
+	if strings.Count(strings.Join(words[start:trimmedEnd], " "), ": =") != 1 {
+		return -1, false
+	}
+	return wordStarts[trimmedEnd-1], true
+}
+
+func auditTarget(src string, artifact bool, expectedDecl string) (analysis, error) {
 	a := analysis{hole: -1}
 	if !utf8.ValidString(src) {
 		return a, errors.New("invalid UTF-8")
 	}
 	var stack []byte
 	var words, ns []string
-	last := 0
+	var wordStarts []int
 	for _, t := range leanlex.Lex(src) {
 		if t.Unclosed {
 			return a, errors.New("unclosed Lean token")
@@ -79,7 +124,7 @@ func audit(src string, artifact bool) (analysis, error) {
 			a.constants = append(a.constants, w)
 		}
 		words = append(words, w)
-		last = t.Start
+		wordStarts = append(wordStarts, t.Start)
 	}
 	if len(stack) > 0 {
 		return a, errors.New("unbalanced delimiter")
@@ -91,8 +136,13 @@ func audit(src string, artifact bool) (analysis, error) {
 	if artifact && forbidden.MatchString(a.text) {
 		return a, errors.New("forbidden Lean primitive")
 	}
-	target := -1
+	var decls []declInfo
+	nameCount := map[string]int{}
+	sorryCount := 0
 	for i, w := range words {
+		if w == "sorry" {
+			sorryCount++
+		}
 		switch w {
 		case "namespace":
 			if i+1 < len(words) {
@@ -108,7 +158,7 @@ func audit(src string, artifact bool) (analysis, error) {
 			if i > 0 && words[i-1] == "private" {
 				continue
 			}
-			if a.decl != "" || i+1 >= len(words) {
+			if i+1 >= len(words) {
 				return a, errors.New("ambiguous target declaration")
 			}
 			parts := make([]string, 0, len(ns)+1)
@@ -118,17 +168,56 @@ func audit(src string, artifact bool) (analysis, error) {
 				}
 			}
 			parts = append(parts, words[i+1])
-			a.decl = strings.Join(parts, ".")
-			target = i
+			name := strings.Join(parts, ".")
+			decls = append(decls, declInfo{name: name, wordIdx: i})
+			nameCount[name]++
 		}
 	}
-	if artifact && !identifier.MatchString(a.decl) {
+	switch len(decls) {
+	case 0:
+	case 1:
+		a.decl = decls[0].name
+		if !artifact && sorryCount == 1 {
+			if hole, ok := declSorryHole(words, wordStarts, decls[0].wordIdx, len(words)); ok {
+				a.hole = hole
+			}
+		}
+	default:
+		if artifact {
+			if expectedDecl == "" || nameCount[expectedDecl] != 1 {
+				return a, errors.New("ambiguous target declaration")
+			}
+			a.decl = expectedDecl
+		} else {
+			if sorryCount != 1 {
+				return a, errors.New("ambiguous target declaration")
+			}
+			type candidate struct {
+				name string
+				hole int
+			}
+			var matched []candidate
+			for k, d := range decls {
+				end := len(words)
+				if k+1 < len(decls) {
+					end = decls[k+1].wordIdx
+				}
+				if hole, ok := declSorryHole(words, wordStarts, d.wordIdx, end); ok {
+					matched = append(matched, candidate{name: d.name, hole: hole})
+				}
+			}
+			if len(matched) != 1 || nameCount[matched[0].name] != 1 {
+				return a, errors.New("ambiguous target declaration")
+			}
+			a.decl = matched[0].name
+			a.hole = matched[0].hole
+		}
+	}
+	if artifact && (!identifier.MatchString(a.decl) || (expectedDecl != "" && a.decl != expectedDecl)) {
 		return a, errors.New("missing or unsupported target declaration")
 	}
-	// Only probe the target's own proof, never a later declaration.
-	if target >= 0 && strings.HasSuffix(a.text, " : = by sorry") &&
-		strings.Count(strings.Join(words[target:], " "), ": =") == 1 {
-		a.hole = last
+	if a.hole >= 0 && !identifier.MatchString(a.decl) {
+		a.hole = -1
 	}
 	return a, nil
 }
@@ -230,13 +319,48 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 			r.record("lean_probe", "skipped", r.Reason)
 			return
 		}
+		checker, hasChecker := p.verifier.(ProbeChecker)
+		checkUnavailable := false
 		for _, tactic := range []string{"omega", "decide", "bv_decide", "grind"} {
 			if ctx.Err() != nil {
 				r.Reason = ctx.Err().Error()
 				return
 			}
 			r.record("lean_probe", "attempt", tactic)
-			r.verify(ctx, p.verifier, src[:a.hole]+tactic+src[a.hole+5:], false)
+			candidate := src[:a.hole] + tactic + src[a.hole+5:]
+			if hasChecker && !checkUnavailable {
+				if _, err := auditTarget(candidate, true, a.decl); err != nil {
+					r.Reason = "verification failed: " + err.Error()
+					r.record("kernel_verify", "failed", r.Reason)
+					continue
+				}
+				passed, err := checker.CheckProbe(ctx, candidate, a.decl)
+				if ctx.Err() != nil {
+					r.Reason = ctx.Err().Error()
+					return
+				}
+				if err == nil {
+					if !passed {
+						r.Reason = "probe check rejected " + tactic
+						r.record("lean_probe", "rejected", tactic)
+						continue
+					}
+					r.verifyTarget(ctx, p.verifier, candidate, a.decl, false)
+					if r.Hash != "" {
+						return
+					}
+					continue
+				}
+				if errors.Is(err, errProbeCheckUnavailable) {
+					checkUnavailable = true
+					r.record("lean_probe", "fallback", "check unavailable; using certify")
+				} else {
+					r.Reason = "probe check failed: " + err.Error()
+					r.record("lean_probe", "failed", r.Reason)
+					continue
+				}
+			}
+			r.verifyTarget(ctx, p.verifier, candidate, a.decl, false)
 			if r.Hash != "" {
 				return
 			}
@@ -246,7 +370,11 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 }
 
 func (r *result) verify(ctx context.Context, v Verifier, code string, refute bool) {
-	a, err := audit(code, true)
+	r.verifyTarget(ctx, v, code, "", refute)
+}
+
+func (r *result) verifyTarget(ctx context.Context, v Verifier, code, expectedDecl string, refute bool) {
+	a, err := auditTarget(code, true, expectedDecl)
 	var axioms []string
 	if err == nil {
 		if v == nil {

@@ -18,6 +18,7 @@
 | [cyclotomic-square-sweep](cyclotomic-square-sweep/) | Go | Exhaustive modular QR sieve and exact `math/big` square check for cyclotomic polynomials `Φ_d(x)`. |
 | [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |
 | [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP weak-duality certificates. |
+| [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
@@ -27,6 +28,12 @@
 | [repunit-pair-sieve](repunit-pair-sieve/) | Go | Deterministic sieve for ruling out simultaneous odd-prime repunit equalities `L_n(r) = p = L_m(s)`. |
 | [res-dag-check](res-dag-check/) | Go | Ordinary-resolution proof DAG verifier and `PHP(4,3)` box-abstraction replay checker. |
 | [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
+| [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
+
+[The routing index](index.json) lists these tools in the same order. Update both
+when adding a tool and run `go test ./internal/toolindex`. Invocation templates
+use paths relative to `tools/`. Lean constants are search hints. Ranking excludes
+libraries and utilities by default and never runs a template.
 
 ## Build and test
 

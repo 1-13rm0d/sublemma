@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "abundance-tree-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["opn", "odd perfect number", "divisor sum", "abundance", "prime factorization"],
+      "lean_constants": ["Nat", "Nat.dvd"],
+      "invoke_template": "go run ./abundance-tree-cert -spec {spec}"
+    },
+    {
+      "name": "additive-order-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "combinatorics",
+      "verify_mode": "standalone",
+      "input_format": "weights_csv",
+      "keywords": ["additive order", "subset weights", "branch and bound"],
+      "lean_constants": [],
+      "invoke_template": "go run ./additive-order-cert weights -w {weights}"
+    },
+    {
+      "name": "arith-witness",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["integer witness", "diophantine", "counterexample", "arithmetic"],
+      "lean_constants": ["Int", "Nat"],
+      "invoke_template": "go run ./arith-witness -spec {spec}"
+    },
+    {
+      "name": "bohr-layercake-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "analytic_number_theory",
+      "verify_mode": "standalone",
+      "input_format": "parameters",
+      "keywords": ["bohr", "layer cake", "brun titchmarsh", "divisor sum"],
+      "lean_constants": [],
+      "invoke_template": "go run ./bohr-layercake-cert -k {k}"
+    },
+    {
+      "name": "catalog-export",
+      "lang": "go",
+      "role": "utility",
+      "domain": "declaration_catalog",
+      "verify_mode": "none",
+      "input_format": "repository",
+      "keywords": ["catalog export", "jsonl", "declarations", "mathstore"],
+      "lean_constants": [],
+      "invoke_template": "go run ./catalog-export --repo-root {repo}"
+    },
+    {
+      "name": "certkern",
+      "lang": "go",
+      "role": "library",
+      "domain": "monotone_circuits",
+      "verify_mode": "standalone",
+      "input_format": "go_api",
+      "keywords": ["certkern", "monotone circuit", "lower bound", "search certificate"],
+      "lean_constants": ["Nat"],
+      "invoke_template": "go doc ./certkern"
+    },
+    {
+      "name": "chebyshev-theta-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "analytic_number_theory",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["chebyshev", "theta", "θ", "θ x", "prime logarithm"],
+      "lean_constants": ["Real.log", "Nat.Prime"],
+      "invoke_template": "go run ./chebyshev-theta-cert -spec {spec}"
+    },
+    {
+      "name": "circuit-finder",
+      "lang": "rust",
+      "role": "certifier",
+      "domain": "monotone_circuits",
+      "verify_mode": "standalone",
+      "input_format": "index_and_truth_words",
+      "keywords": ["monotone circuit", "transport", "input permutation", "boolean duality"],
+      "lean_constants": ["Circuit"],
+      "invoke_template": "cargo run --locked --manifest-path ./circuit-finder/Cargo.toml -- find {index} {hi} {lo}"
+    },
+    {
+      "name": "circuit-resynth",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "boolean_circuits",
+      "verify_mode": "standalone",
+      "input_format": "lean_and_truth_table",
+      "keywords": ["resynthesis", "convex window", "circuit shrink", "fan in two"],
+      "lean_constants": ["Circuit"],
+      "invoke_template": "go run ./circuit-resynth -circuit {witness} -solver {solver} {table}"
+    },
+    {
+      "name": "circuit-search",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "boolean_circuits",
+      "verify_mode": "standalone",
+      "input_format": "truth_hex",
+      "keywords": ["6 input", "circuit synthesis", "truth table", "promise table", "cgp"],
+      "lean_constants": ["Circuit"],
+      "invoke_template": "go run ./circuit-search -truth-hex {hex} -max-gates {gates}"
+    },
+    {
+      "name": "circuit-synth",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "boolean_circuits",
+      "verify_mode": "standalone",
+      "input_format": "truth_table",
+      "keywords": ["6 input", "circuit synthesis", "truth table", "sat", "cegar", "fan in two"],
+      "lean_constants": ["Circuit"],
+      "invoke_template": "go run ./circuit-synth -k {gates} -solver {solver} {table}"
+    },
+    {
+      "name": "consolidate-scan",
+      "lang": "go",
+      "role": "utility",
+      "domain": "declaration_catalog",
+      "verify_mode": "none",
+      "input_format": "jsonl",
+      "keywords": ["consolidate scan", "helper matches", "similarity", "catalog"],
+      "lean_constants": [],
+      "invoke_template": "go run ./consolidate-scan --in {catalog}"
+    },
+    {
+      "name": "cube-packing-screen",
+      "lang": "go",
+      "role": "screen",
+      "domain": "boolean_circuits",
+      "verify_mode": "standalone",
+      "input_format": "truth_words",
+      "keywords": ["subcube cover", "pair hull", "packing", "positive draw"],
+      "lean_constants": [],
+      "invoke_template": "go run ./cube-packing-screen -lo {lo} -hi {hi} -cap {cap} -mode lower"
+    },
+    {
+      "name": "cyclotomic-square-sweep",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "standalone",
+      "input_format": "parameters",
+      "keywords": ["cyclotomic", "square", "quadratic residue", "modular sieve"],
+      "lean_constants": ["Polynomial.cyclotomic", "IsSquare"],
+      "invoke_template": "go run ./cyclotomic-square-sweep -d {d} -k {k}"
+    },
+    {
+      "name": "evolve-cex",
+      "lang": "rust",
+      "role": "falsifier",
+      "domain": "combinatorics",
+      "verify_mode": "lean_core",
+      "input_format": "search_parameters",
+      "keywords": ["ramsey", "cap set", "counterexample", "sidon", "tabu search"],
+      "lean_constants": ["Nat"],
+      "invoke_template": "cargo run --locked --manifest-path ./evolve-cex/Cargo.toml -- search -mode cap-set -dim {dim} -target {target} -seed {seed} -max-steps {steps} -out {output}"
+    },
+    {
+      "name": "farkas-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "optimization_lp",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["farkas", "lp", "linear programming", "weak duality", "duality", "infeasible", "rational inequality"],
+      "lean_constants": ["Rat", "Finset.sum", "LinearMap"],
+      "invoke_template": "go run ./farkas-cert -spec {spec}"
+    },
+    {
+      "name": "gf2-rabin-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "finite_fields",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["gf2", "gf 2", "rabin", "irreducibility", "irreducible", "monic polynomial"],
+      "lean_constants": ["Polynomial", "Irreducible", "ZMod"],
+      "invoke_template": "go run ./gf2-rabin-cert -spec {spec}"
+    },
+    {
+      "name": "lrat-pack",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "sat",
+      "verify_mode": "standalone",
+      "input_format": "dimacs_lrat",
+      "keywords": ["lrat", "rup", "replay", "dimacs", "unsat"],
+      "lean_constants": ["FormulaSat", "NumericRUP.unsat"],
+      "invoke_template": "go run ./lrat-pack -standalone {cnf} {lrat}"
+    },
+    {
+      "name": "orbit-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "integer_dynamics",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["collatz", "orbit", "modular sieve", "first hit", "cycle"],
+      "lean_constants": ["Function.iterate", "Nat.mod"],
+      "invoke_template": "go run ./orbit-cert -spec {spec}"
+    },
+    {
+      "name": "physics-cert-pack",
+      "lang": "go",
+      "role": "utility",
+      "domain": "physics",
+      "verify_mode": "none",
+      "input_format": "certificate_json",
+      "keywords": ["physics", "evidence bundle", "claim", "packager"],
+      "lean_constants": [],
+      "invoke_template": "go run ./physics-cert-pack -input {cert} -problem {problem} -login {login} -seq {seq} -out-dir {dir}"
+    },
+    {
+      "name": "prime-bound-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["prime bound", "pocklington", "primality", "block sieve", "prefix chain"],
+      "lean_constants": ["Nat.Prime", "PocklingtonCertified"],
+      "invoke_template": "go run ./prime-bound-cert -spec {spec}"
+    },
+    {
+      "name": "rect-cover-screen",
+      "lang": "go",
+      "role": "screen",
+      "domain": "communication_complexity",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["monochrome rectangle", "rectangle cover", "boolean matrix", "unrestricted"],
+      "lean_constants": [],
+      "invoke_template": "go run ./rect-cover-screen -spec {spec}"
+    },
+    {
+      "name": "rectangle-repair",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "communication_complexity",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["rectangle cover", "repair", "odd cycle", "boolean matrix"],
+      "lean_constants": [],
+      "invoke_template": "go run ./rectangle-repair {spec}"
+    },
+    {
+      "name": "repunit-pair-sieve",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "standalone",
+      "input_format": "parameters",
+      "keywords": ["repunit", "repunit equality", "odd prime", "simultaneous equality"],
+      "lean_constants": ["Nat"],
+      "invoke_template": "go run ./repunit-pair-sieve -mod {mod} -max-r {r} -max-b {b}"
+    },
+    {
+      "name": "res-dag-check",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "proof_complexity",
+      "verify_mode": "standalone",
+      "input_format": "builtin_php43",
+      "keywords": ["resolution dag", "resolution", "php 4 3", "pigeonhole", "box abstraction"],
+      "lean_constants": [],
+      "invoke_template": "go run ./res-dag-check -php43 -format json"
+    },
+    {
+      "name": "rup-hints",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "sat",
+      "verify_mode": "lean_core",
+      "input_format": "json_trace",
+      "keywords": ["rup", "replay", "unit propagation", "learned clauses", "dimacs"],
+      "lean_constants": ["List"],
+      "invoke_template": "go run ./rup-hints -spec {spec} -lean-out {lean} -status-json {status}"
+    },
+    {
+      "name": "spoof-opn-check",
+      "lang": "go",
+      "role": "falsifier",
+      "domain": "number_theory",
+      "verify_mode": "standalone",
+      "input_format": "json_factorizations",
+      "keywords": ["opn", "spoof", "spoof test", "descartes", "voight", "odd perfect number"],
+      "lean_constants": [],
+      "invoke_template": "go run ./spoof-opn-check -spec {spec}"
+    }
+  ]
+}

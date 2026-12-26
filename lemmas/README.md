@@ -13,6 +13,9 @@ Import the whole library with `import Sublemma`, or choose one module.
   `Sublemma.Analysis.LinearProjection` for dropping or appending a final coordinate
   in real or complex Euclidean space. The projection is additive and 1-Lipschitz,
   and appending zero gives a norm-preserving right inverse.
+- `import Sublemma.Analysis.LogBounds` provides `checkLogUB` and
+  `log_nat_le_scaled` in `Sublemma.Analysis.LogBounds`. For positive `S`,
+  a successful integer check proves `S * Real.log m ≤ c`.
 - `import Sublemma.Combinatorics.GraphDecomposition` provides `saturate` and
   `restrictDecomposition` in `Sublemma.Combinatorics`. Extend a finite graph
   until vertices below a degree bound form a clique, or restrict an edge
@@ -26,6 +29,9 @@ Import the whole library with `import Sublemma`, or choose one module.
   and weights in a commutative semiring. The same namespace contains `pOK`,
   `pOK_cons`, `pOK_rev`, `ok_path` and `ok_cyc` for consecutive constraints
   on Mathlib paths and cycles.
+- `import Sublemma.Data.PopCount` provides `pop64` and `popNat` in
+  `Sublemma.Data.PopCount`. Combine `popNat_eq_popCount` with `popCount_eq_card`
+  to count the set bit positions in the lowest `64 * k` bits of a natural number.
 
 The following modules export their names in `Sublemma.NumberTheory`.
 

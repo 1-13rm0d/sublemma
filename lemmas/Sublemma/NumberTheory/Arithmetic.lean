@@ -1,6 +1,8 @@
 module
 
-public import Mathlib
+public import Mathlib.Basic.Real.ENatENNReal
+public import Mathlib.Data.EReal.Basic
+public import Mathlib.Data.Nat.Factorization.PrimePow
 
 @[expose] public section
 

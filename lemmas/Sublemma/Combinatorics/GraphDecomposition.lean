@@ -1,6 +1,6 @@
 module
 
-public import Mathlib
+public import Mathlib.Combinatorics.SimpleGraph.Acyclic
 
 @[expose] public section
 

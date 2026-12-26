@@ -1,6 +1,8 @@
 module
 
-public import Mathlib
+public import Mathlib.FieldTheory.Finite.Basic
+public import Mathlib.NumberTheory.ArithmeticFunction.Misc
+public import Mathlib.Tactic.NormNum.Prime
 
 @[expose] public section
 

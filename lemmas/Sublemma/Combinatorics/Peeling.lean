@@ -1,6 +1,6 @@
 module
 
-public import Mathlib
+public import Mathlib.Combinatorics.SimpleGraph.Finite
 
 @[expose] public section
 

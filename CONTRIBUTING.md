@@ -25,4 +25,15 @@ All contributions must meet the repository standards checked locally and by the 
 - **Module header:** Every `.lean` file must start with `module` alone on line 1.
 - **File limits:** Every `.lean` file must stay within 10,000 physical lines. Each `Challenge.lean` must fit within both 1,000 physical lines and 100 KiB (102,400 bytes).
 - **Standard axioms only:** Proofs may rely only on Lean's standard axioms: `propext`, `Classical.choice`, and `Quot.sound`.
+- **Narrow Mathlib imports (`lemmas/`):** Prefer narrow leaf `public import Mathlib.*` statements over monolith `public import Mathlib` in `lemmas/Sublemma/` and `lemmas/Sublemma.lean` so `import Sublemma` stays fast and low-RSS. Before opening a PR that adds or edits a `lemmas/` module, check for monolith imports and verify narrow imports with `lean-import-trim` (preserving `public import` on Lean `v4.35.0-rc2` `module` files):
+
+  ```sh
+  # Check that no lemmas/ module pulls monolith Mathlib
+  git grep -nE '^(public[[:space:]]+)?import[[:space:]]+Mathlib([[:space:]]|--|$)' -- lemmas/
+
+  # Optional: trim a new or updated module using lean-import-trim (from m66se/toolset)
+  # Seed -candidates from a pinned Mathlib sidecar (see tools/premise-search/README.md)
+  # and verify with `lake build` + `#print axioms` after restoring `public import` if needed.
+  lean-import-trim -project lemmas -candidates candidates.txt lemmas/Sublemma/<Area>/<Module>.lean
+  ```
 - **Local verification:** Verify Lean proofs with `lake build` and `#print axioms` (see [Verify locally](README.md#verify-locally)), and run `go test ./...` or `cargo test --workspace` for tool changes.

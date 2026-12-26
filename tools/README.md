@@ -29,6 +29,7 @@
 | [res-dag-check](res-dag-check/) | Go | Ordinary-resolution proof DAG verifier and `PHP(4,3)` box-abstraction replay checker. |
 | [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
 | [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
+| [sublemma-t0](sublemma-t0/) | Go | Audit a statement, route deterministic tools and verify Lean proofs or counterexamples. |
 
 [The routing index](index.json) lists these tools in the same order. Update both
 when adding a tool and run `go test ./internal/toolindex`. Invocation templates

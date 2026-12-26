@@ -14,6 +14,8 @@ import (
 type PublishOptions struct {
 	// Force permits replacing an existing regular file with exactly one link.
 	Force bool
+	// IntersectMode limits replacement permissions to those already present.
+	IntersectMode bool
 	// Mode sets the published file's mode. Zero uses 0o644.
 	Mode os.FileMode
 	// TempPrefix is a filename prefix. Empty uses ".safefile-tmp-".
@@ -138,6 +140,9 @@ func publishAtomicInRoot(root *os.Root, path, parent, name string, dirs []os.Fil
 	}()
 	if _, err := f.Write(data); err != nil {
 		return err
+	}
+	if before != nil && opts.IntersectMode {
+		opts.Mode &= before.Mode().Perm()
 	}
 	if err := f.Chmod(opts.Mode); err != nil {
 		return err
@@ -377,6 +382,9 @@ func verifyPublishTarget(root *os.Root, path, parent, name string, dirs []os.Fil
 	current, err := inspectPublishLeaf(root.Lstat, name)
 	if err != nil {
 		return err
+	}
+	if opts.IntersectMode && current != nil && before != nil && current.Mode().Perm() != before.Mode().Perm() {
+		return fmt.Errorf("publication permissions changed: %s", path)
 	}
 	if (current == nil && before == nil) || os.SameFile(current, before) {
 		return nil

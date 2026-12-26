@@ -1,6 +1,5 @@
 module
 
-public import Mathlib
 public import Sublemma.Algebra.FlatBaseChange
 public import Sublemma.Analysis.LinearProjection
 public import Sublemma.Analysis.LogBounds

@@ -137,13 +137,16 @@ func TestParseRealSublemmaArithmeticFile(t *testing.T) {
 		if containsStr(e.ConstantsUsed, "_") {
 			t.Errorf("lemmas entry %s unexpectedly contains wildcard '_' in ConstantsUsed", e.DeclName)
 		}
+		if containsStr(e.Imports, "Mathlib") {
+			t.Errorf("lemmas entry %s unexpectedly imports monolith Mathlib: %v", e.DeclName, e.Imports)
+		}
 		if e.DeclName == "Sublemma.NumberTheory.pow_dvd_split" {
 			foundPow = true
 			if e.SourcePath != "lemmas/Sublemma/NumberTheory/Arithmetic.lean" {
 				t.Errorf("pow_dvd_split SourcePath = %q", e.SourcePath)
 			}
-			if !containsStr(e.Imports, "Mathlib") {
-				t.Errorf("pow_dvd_split Imports = %v, want Mathlib", e.Imports)
+			if !containsStr(e.Imports, "Mathlib.Data.Nat.Factorization.PrimePow") {
+				t.Errorf("pow_dvd_split Imports = %v, want Mathlib.Data.Nat.Factorization.PrimePow", e.Imports)
 			}
 		}
 		if e.DeclName == "Sublemma.NumberTheory.ereal_lt_of_le_nat" {

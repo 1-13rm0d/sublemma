@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!proofs/**/*.lean"
+    - "!tools/testdata/**"
+    - "!**/lake-manifest.json"
+    - "!**/Cargo.lock"
+  path_instructions:
+    - path: "tools/**/*.go"
+      instructions: |
+        - Deterministic certificate generators and checkers in tools/ use Go 1.24+ standard library only (avoid adding third-party dependencies to tools/go.mod).
+        - Enforce fail-closed input validation, exact integer/rational arithmetic (never silent float rounding in certificate checks), race-free concurrency, and explicit error handling.
+        - Flag missing edge-case or negative/mutation unit tests.
+    - path: "tools/**/*.rs"
+      instructions: |
+        - Rust crates (tools/circuit-finder, tools/evolve-cex) target Rust 1.75+, cargo fmt, and cargo clippy --all-targets -- -D warnings.
+        - Flag integer overflow, panics on untrusted input, nondeterministic iteration/output ordering, or unverified Lean certificate emission.
+    - path: "lemmas/**/*.lean"
+      instructions: |
+        - Check repository Lean 4 hygiene: line 1 must be `module` alone, zero `sorry`/`admit`/`sorryAx`, standard axioms only (`propext`, `Classical.choice`, `Quot.sound`), and minimal imports.
+        - Focus on statement clarity, generality, and documentation; avoid speculative Lean 4 tactic syntax nitpicks (the Lean 4 kernel is the source of truth).
+    - path: "templates/**/*.md"
+      instructions: |
+        - Verify each template states its mathematical shape, names at least one non-origin consumer problem family, stays purely mathematical, and documents exact-verification invariants.
+    - path: "docs/**/*.md"
+      instructions: |
+        - Check that file links, issue references, and claims about existing tools/lemmas match the current repository layout.

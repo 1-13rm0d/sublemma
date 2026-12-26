@@ -297,6 +297,17 @@
       "keywords": ["opn", "spoof", "spoof test", "descartes", "voight", "odd perfect number"],
       "lean_constants": [],
       "invoke_template": "go run ./spoof-opn-check -spec {spec}"
+    },
+    {
+      "name": "sublemma-t0",
+      "lang": "go",
+      "role": "utility",
+      "domain": "utilities",
+      "verify_mode": "lean_core",
+      "input_format": "lean_statement",
+      "keywords": ["tier zero", "statement audit", "deterministic routing"],
+      "lean_constants": [],
+      "invoke_template": "go run ./sublemma-t0 -statement {statement}"
     }
   ]
 }

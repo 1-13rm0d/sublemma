@@ -52,7 +52,7 @@ func TestRankRolesAndOrder(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	q := Query{Text: strings.Join(names, " ")}
-	blocked := []string{"certkern", "physics-cert-pack", "catalog-export", "consolidate-scan"}
+	blocked := []string{"certkern", "physics-cert-pack", "catalog-export", "consolidate-scan", "sublemma-t0"}
 	for _, include := range []bool{false, true} {
 		q.IncludeNonDispatchable = include
 		want := ranked(t, idx, q, len(names))

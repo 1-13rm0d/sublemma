@@ -205,6 +205,17 @@ func resolveLeanBin(explicit, cwd string) (string, error) {
 // Returns (false, nil) when `lean` is unavailable and SUBLEMMA_REQUIRE_LEAN_CORE
 // is not set to "1".
 func Check(ctx context.Context, leanBin, filename, source string) (ran bool, err error) {
+	return check(ctx, leanBin, filename, source, nil)
+}
+
+// CheckWithOutput runs Check and also returns successful Lean diagnostics.
+func CheckWithOutput(ctx context.Context, leanBin, filename, source string) (string, bool, error) {
+	var output string
+	ran, err := check(ctx, leanBin, filename, source, &output)
+	return output, ran, err
+}
+
+func check(ctx context.Context, leanBin, filename, source string, output *string) (bool, error) {
 	if strings.TrimSpace(filename) == "" || filepath.Base(filename) != filename || !strings.HasSuffix(filename, ".lean") {
 		return false, fmt.Errorf("invalid lean filename %q: must be a bare *.lean name", filename)
 	}
@@ -254,6 +265,9 @@ func Check(ctx context.Context, leanBin, filename, source string) (ran bool, err
 		if strings.Contains(outStr, tok) {
 			return true, &KernelRejectionError{Filename: filename, Output: outStr, Token: tok}
 		}
+	}
+	if output != nil {
+		*output = outStr
 	}
 	return true, nil
 }

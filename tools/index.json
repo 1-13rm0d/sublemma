@@ -9,7 +9,7 @@
       "verify_mode": "lean_core",
       "input_format": "json_spec",
       "keywords": ["opn", "odd perfect number", "divisor sum", "abundance", "prime factorization"],
-      "lean_constants": ["Nat", "Nat.dvd"],
+      "lean_constants": ["Nat.dvd"],
       "invoke_template": "go run ./abundance-tree-cert -spec {spec}"
     },
     {
@@ -31,7 +31,7 @@
       "verify_mode": "mathlib",
       "input_format": "json_spec",
       "keywords": ["integer witness", "diophantine", "counterexample", "arithmetic"],
-      "lean_constants": ["Int", "Nat"],
+      "lean_constants": [],
       "invoke_template": "go run ./arith-witness -spec {spec}"
     },
     {
@@ -64,7 +64,7 @@
       "verify_mode": "standalone",
       "input_format": "go_api",
       "keywords": ["certkern", "monotone circuit", "lower bound", "search certificate"],
-      "lean_constants": ["Nat"],
+      "lean_constants": [],
       "invoke_template": "go doc ./certkern"
     },
     {
@@ -163,7 +163,7 @@
       "verify_mode": "lean_core",
       "input_format": "search_parameters",
       "keywords": ["ramsey", "cap set", "counterexample", "sidon", "tabu search"],
-      "lean_constants": ["Nat"],
+      "lean_constants": [],
       "invoke_template": "cargo run --locked --manifest-path ./evolve-cex/Cargo.toml -- search -mode cap-set -dim {dim} -target {target} -seed {seed} -max-steps {steps} -out {output}"
     },
     {
@@ -273,7 +273,7 @@
       "verify_mode": "standalone",
       "input_format": "parameters",
       "keywords": ["repunit", "repunit equality", "odd prime", "simultaneous equality"],
-      "lean_constants": ["Nat"],
+      "lean_constants": [],
       "invoke_template": "go run ./repunit-pair-sieve -mod {mod} -max-r {r} -max-b {b}"
     },
     {

@@ -115,3 +115,13 @@ func TestRankTies(t *testing.T) {
 		t.Fatalf("unexpected tie order or evidence: %v", got)
 	}
 }
+
+func TestNoGenericNatIntTriggers(t *testing.T) {
+	idx := catalog(t)
+	if got := ranked(t, idx, Query{LeanConstants: []string{"Nat", "Int"}}, len(idx.Tools)); len(got) != 0 {
+		t.Fatalf("generic Nat/Int constants matched tools: %v", got)
+	}
+	if got := ranked(t, idx, Query{LeanConstants: []string{"Nat.dvd"}}, 3); len(got) == 0 || got[0].Tool.Name != "abundance-tree-cert" {
+		t.Fatalf("expected Nat.dvd to match abundance-tree-cert, got %v", got)
+	}
+}

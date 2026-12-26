@@ -43,6 +43,78 @@ func parseAxioms(out, decl string) ([]string, error) {
 
 type remote string
 
+var errProbeCheckUnavailable = errors.New("probe check endpoint unavailable")
+
+func (u remote) CheckProbe(ctx context.Context, code, decl string) (bool, error) {
+	body, err := json.Marshal(map[string]string{"lean_code": code, "target_decl": decl})
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, string(u)+"/check", bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, errors.New("check request failed")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return false, errProbeCheckUnavailable
+	case http.StatusOK:
+	default:
+		return false, fmt.Errorf("check HTTP %d", resp.StatusCode)
+	}
+	const limit = 2 << 20
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(b) > limit || !utf8.Valid(b) || !json.Valid(b) {
+		return false, errors.New("invalid or oversized check response")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	bad := errors.New("invalid check fields")
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return false, bad
+	}
+	var seenOK, okVal bool
+	for d.More() {
+		key, err := d.Token()
+		k, isString := key.(string)
+		if err != nil || !isString {
+			return false, bad
+		}
+		if k == "ok" {
+			if seenOK {
+				return false, bad
+			}
+			val, err := d.Token()
+			v, isBool := val.(bool)
+			if err != nil || !isBool {
+				return false, bad
+			}
+			okVal = v
+			seenOK = true
+			continue
+		}
+		var discard json.RawMessage
+		if d.Decode(&discard) != nil {
+			return false, bad
+		}
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') {
+		return false, bad
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return false, bad
+	}
+	if !seenOK {
+		return false, bad
+	}
+	return okVal, nil
+}
+
 func (u remote) Verify(ctx context.Context, code, decl string) ([]string, error) {
 	body, err := json.Marshal(map[string]string{"lean_code": code, "target_decl": decl})
 	if err != nil {

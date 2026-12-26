@@ -14,6 +14,7 @@ verification cheap and open to everyone, with no LLM required.
 - [tools/](tools/) is for deterministic certificate generators and checkers
   that run without an LLM.
 - [proofs/](proofs/) is for standalone, Palomar-ready Lean 4 theorems and disproofs.
+- [docs/ROADMAP.md](docs/ROADMAP.md) tracks the deterministic-first agent build plan, Sleep Consolidation workflow, and prioritized phase epics.
 
 ## How to contribute together
 

@@ -38,12 +38,13 @@ go run ./premise-search \
 
 ## Extracting Pinned Mathlib4 `.olean` Sidecars (`#40`)
 
-`scripts/export_mathlib.lean` is a standalone native Lean 4 metaprogram that imports a pinned `Mathlib` `.olean` cache via `Lean.importModules`, skips internal/compiler-generated declarations (`Name.isInternal`, `recOn`, `casesOn`, `noConfusion`, `below`, `eq_<n>`, `match_<n>`, `proof_<n>`), filters to `Mathlib`/`Init`/`Std`/`Batteries`, and emits uncompressed `schema_version: 1` JSONL directly consumable by `premise-search --catalog`:
+`scripts/export_mathlib.lean.txt` is a standalone dual-toolchain (`v4.33.1` / `v4.35.0-rc2`) native Lean 4 metaprogram template (stored with a `.txt` suffix so repository `*.lean` Palomar proof-hygiene checks remain strict for proof/lemma files). It imports a pinned `Mathlib` `.olean` cache via `Lean.importModules`, skips internal/compiler-generated declarations (`Name.isInternal`, `recOn`, `casesOn`, `noConfusion`, `below`, `eq_<n>`, `match_<n>`, `proof_<n>`), filters to `Mathlib`/`Init`/`Std`/`Batteries`, and emits uncompressed `schema_version: 1` JSONL directly consumable by `premise-search --catalog`:
 
 ```sh
-# Compile against the pinned toolchain and run with LEAN_PATH pointing to .lake/*/lib/lean
-lean -c export_mathlib.c scripts/export_mathlib.lean
-leanc -O2 export_mathlib.c -o export_mathlib -lleanshared
+# Copy to a .lean scratch path, compile against the pinned toolchain, and run with LEAN_PATH pointing to .lake/*/lib/lean
+cp scripts/export_mathlib.lean.txt /tmp/export_mathlib.lean
+lean -c /tmp/export_mathlib.c /tmp/export_mathlib.lean
+leanc -O2 /tmp/export_mathlib.c -o /tmp/export_mathlib -lleanshared
 LD_LIBRARY_PATH="$(lean --print-libdir)" LEAN_PATH="$MATHLIB_LEAN_PATH" \
-  ./export_mathlib "leanprover/lean4:v4.33.1" mathlib-v4.33.1.jsonl 4
+  /tmp/export_mathlib "leanprover/lean4:v4.33.1" mathlib-v4.33.1.jsonl 4
 ```

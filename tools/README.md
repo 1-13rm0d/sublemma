@@ -22,6 +22,7 @@
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
+| [premise-search](premise-search/) | Go | Deterministic zero-ML hybrid BM25 + Lean constant overlap premise and template retriever over `catalog-export` JSONL. |
 | [prime-bound-cert](prime-bound-cert/) | Go | Verify primality certificates and prime bounds, select witnesses, and emit Lean proofs for supported modes. |
 | [rect-cover-screen](rect-cover-screen/) | Go | Screen a finite Boolean matrix for an unrestricted monochrome rectangle cover against a target cap. |
 | [rectangle-repair](rectangle-repair/) | Go | Find two-rectangle repairs for partial Boolean matrix covers or return a verifiable odd-cycle obstruction. |

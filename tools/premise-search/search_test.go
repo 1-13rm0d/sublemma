@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -366,4 +367,88 @@ func BenchmarkSearch10kDocs(b *testing.B) {
 			b.Fatalf("search failed: hits=%d err=%v", len(hits), err)
 		}
 	}
+}
+
+func TestSearchTopKHeapAndScratchIsolation(t *testing.T) {
+	// Insert entries in descending decl_name order (lemma_39 down to lemma_00) so
+	// better candidates arrive later and repeatedly evict topHeap[0] via siftDownWorst.
+	entries := make([]CatalogEntry, 0, 40)
+	for i := 39; i >= 0; i-- {
+		sig := "∀ p : Nat, Nat.Prime p → p > 1"
+		if i%7 == 0 {
+			sig = "∀ p : Nat, Nat.Prime p → Nat.Prime p → p > 1" // higher TF for mixed-score heap swaps
+		}
+		e := sampleEntry(
+			fmt.Sprintf("Math.lemma_%02d", i),
+			originMathlib4,
+			"leanprover/lean4:v4.33.1",
+			sig,
+			[]string{"Nat.Prime"},
+		)
+		e.ProblemID = fmt.Sprintf("prob-%02d", i)
+		entries = append(entries, e)
+	}
+	idx := BuildIndex(entries, nil, BuildOptions{})
+
+	// Query 1 excludes prob-00 and prob-07 (top mixed-score winners); verify topK=5 heap evictions
+	// return the exact remaining highest-TF ties in deterministic decl_name order.
+	excl := map[string]bool{"prob-00": true, "prob-07": true}
+	h1, err := idx.Search(SearchQuery{
+		Query:             "Nat.Prime",
+		Toolchain:         "v4.33.1",
+		TopK:              5,
+		ExcludeProblemIDs: excl,
+	})
+	if err != nil || len(h1) != 5 {
+		t.Fatalf("h1=%v err=%v", h1, err)
+	}
+	for i, want := range []string{"Math.lemma_14", "Math.lemma_21", "Math.lemma_28", "Math.lemma_35", "Math.lemma_01"} {
+		if h1[i].DeclName != want || h1[i].Rank != i+1 {
+			t.Fatalf("h1[%d]=%+v; want %s rank %d", i, h1[i], want, i+1)
+		}
+	}
+
+	// Query 2 reuses pooled scratch without exclusions; verify filtered-out docs from Query 1 were cleanly zeroed.
+	h2, err := idx.Search(SearchQuery{
+		Query:     "Nat.Prime",
+		Toolchain: "v4.33.1",
+		TopK:      5,
+	})
+	if err != nil || len(h2) != 5 {
+		t.Fatalf("h2=%v err=%v", h2, err)
+	}
+	for i, want := range []string{"Math.lemma_00", "Math.lemma_07", "Math.lemma_14", "Math.lemma_21", "Math.lemma_28"} {
+		if h2[i].DeclName != want || h2[i].Score != h1[0].Score {
+			t.Fatalf("h2[%d]=%+v; want %s score %v", i, h2[i], want, h1[0].Score)
+		}
+	}
+
+	// Discriminating generation-counter wraparound test: poison seen[39] (Math.lemma_00)
+	// with generation 1 so omitting clear(sc.seen) on MaxUint32 wraparound drops Math.lemma_00.
+	sc := idx.acquireScratch(len(idx.Docs))
+	for i := range sc.seen {
+		sc.seen[i] = 1
+	}
+	sc.gen = math.MaxUint32
+	idx.releaseScratch(sc)
+	h3, err := idx.Search(SearchQuery{Query: "Nat.Prime", Toolchain: "v4.33.1", TopK: 3})
+	if err != nil || len(h3) != 3 || h3[0].DeclName != "Math.lemma_00" || h3[1].DeclName != "Math.lemma_07" {
+		t.Fatalf("post-wraparound h3=%v err=%v", h3, err)
+	}
+
+	// Concurrent searches under -race verify sync.Pool scratch isolation.
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for iter := 0; iter < 10; iter++ {
+				got, err := idx.Search(SearchQuery{Query: "Nat.Prime", Toolchain: "v4.33.1", TopK: 5})
+				if err != nil || len(got) != 5 || got[0].DeclName != "Math.lemma_00" {
+					t.Errorf("concurrent search mismatch: got=%v err=%v", got, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

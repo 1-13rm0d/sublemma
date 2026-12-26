@@ -72,7 +72,7 @@ func TestEligibility(t *testing.T) {
 	} {
 		x := e
 		edit(&x)
-		if eligible(x) {
+		if eligible(x, nil) {
 			t.Fatal(x)
 		}
 	}
@@ -93,7 +93,7 @@ func TestEligibility(t *testing.T) {
 	e.ArtifactKind = "genuine_disproof"
 	e.AxiomsVerified = true
 	e.SourcePath = "store#123"
-	if !eligible(e) || root(e) != "store" {
+	if !eligible(e, nil) || root(e) != "store" {
 		t.Fatal(e)
 	}
 	e.Module = "M"
@@ -186,7 +186,7 @@ func TestInvalid(t *testing.T) {
 	}
 	line := base + "}"
 	for _, bounds := range [][3]int{{len(line) - 1, 100, 1}, {100, len(line) - 1, 1}, {100, 100, 0}} {
-		if _, _, _, err := readCatalog(strings.NewReader(line), int64(bounds[0]), bounds[1], bounds[2]); err == nil {
+		if _, _, _, err := readCatalog(strings.NewReader(line), int64(bounds[0]), bounds[1], bounds[2], ScanOptions{}); err == nil {
 			t.Fatal(bounds)
 		}
 	}
@@ -280,7 +280,7 @@ func TestMalformedAndBounds(t *testing.T) {
 	for _, bad := range []string{"\v", "\xff", "[]"} {
 		reject(t, strings.TrimSpace(data)+bad)
 	}
-	if _, _, _, err := readCatalog(strings.NewReader(data), int64(len(data)), len(data)-1, 1); err != nil {
+	if _, _, _, err := readCatalog(strings.NewReader(data), int64(len(data)), len(data)-1, 1, ScanOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -298,5 +298,46 @@ func TestSparseCatalogAndOverflow(t *testing.T) {
 		reject(t, catalog(t, a, b))
 		b.LineCount = 0
 		reject(t, catalog(t, a, b))
+	}
+}
+
+func TestExcludeName(t *testing.T) {
+	for _, tc := range []struct {
+		label    string
+		args     []string
+		excluded []string
+	}{
+		{"default", nil, []string{"main", "Foo.main", "solution", "Foo.solution"}},
+		{"custom", []string{"--exclude-name", "main,helper"}, []string{"main", "Foo.main", "helper", "Ns.helper"}},
+		{"trim and deduplicate", []string{"--exclude-name", " helper ,\thelper "}, []string{"helper", "Ns.helper"}},
+		{"disabled", []string{"--exclude-name", ""}, nil},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			for _, name := range []string{"main", "Foo.main", "solution", "Foo.solution", "helper", "Ns.helper", "domain", "main.other", "Solution"} {
+				data := catalog(t, fixture(name, "one"))
+				out := invoke(t, data, append([]string{"--format", "json"}, tc.args...)...)
+				var report Report
+				if err := json.Unmarshal([]byte(out), &report); err != nil {
+					t.Fatal(err)
+				}
+				want := 1
+				if slices.Contains(tc.excluded, name) {
+					want = 0
+				}
+				if report.Eligible != want {
+					t.Errorf("%s: eligible = %d, want %d", name, report.Eligible, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInvalidExcludeName(t *testing.T) {
+	for _, value := range []string{"main,", ",solution", "main,,solution", "   ", "Foo.bar", "a b", "a\u2003b", "main, ,helper"} {
+		var out bytes.Buffer
+		err := run([]string{"--exclude-name", value}, strings.NewReader(""), &out, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--exclude-name") || out.Len() != 0 {
+			t.Errorf("value %q: error %v, output %q", value, err, out.String())
+		}
 	}
 }

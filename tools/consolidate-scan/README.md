@@ -21,6 +21,7 @@ go run ./consolidate-scan --in catalog.jsonl --out-md shortlist.md --out-json sh
 |---|---|
 | `--in` | Catalog-export v1 JSONL, default `-` for stdin. File inputs must be regular with no symlink components. |
 | `--top` | Positive maximum per section, default 10. |
+| `--exclude-name <csv>` | Replaces the default `main,solution` list. Use `--exclude-name ""` to disable name filtering. Surrounding whitespace is trimmed and duplicates are ignored. Empty items, dots and internal whitespace are errors. |
 | `--min-sim` | Finite threshold in (0, 1], default 0.45. |
 | `--format` | Stdout format, `markdown` (default) or `json`. |
 | `--out-md`, `--out-json` | Write one or both formats to files, suppressing stdout. Use existing directories and no parent traversal. |
@@ -42,8 +43,11 @@ empty intersection. Protect redirected stdout separately.
 ## How to read the ranking
 
 All visibilities of lemmas, theorems, defs and abbrevs qualify. The scanner
-excludes sorry declarations, Challenge.lean, main (including qualified main)
-and unverified Mathstore genuine disproofs. Proof roots are `proofs/<slug>`.
+excludes sorry declarations, Challenge.lean and unverified Mathstore genuine
+disproofs. It also matches `--exclude-name` case-sensitively against the
+part after the last dot, or the entire name if unqualified. By default this
+excludes `main`, `Foo.main`, `solution` and `Foo.solution`, for example.
+Proof roots are `proofs/<slug>`.
 Library roots use module then source path. Mathstore uses problem ID, module,
 then the source path before #. Missing roots cannot seed or join a match.
 

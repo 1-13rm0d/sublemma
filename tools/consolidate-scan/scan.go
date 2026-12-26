@@ -34,13 +34,27 @@ type candidate struct {
 	compute            bool
 }
 
-func eligible(e CatalogEntry) bool {
+type ScanOptions struct {
+	// Nil excludes main and solution. An empty map disables name filtering.
+	ExcludeNames map[string]bool
+}
+
+var defaultExcludeNames = map[string]bool{"main": true, "solution": true}
+
+func shortName(name string) string {
+	return name[strings.LastIndexByte(name, '.')+1:]
+}
+
+func eligible(e CatalogEntry, excluded map[string]bool) bool {
+	if excluded == nil {
+		excluded = defaultExcludeNames
+	}
 	switch e.DeclKind {
 	case "def", "abbrev", "theorem", "lemma":
 	default:
 		return false
 	}
-	return !e.HasSorry && path.Base(e.SourcePath) != "Challenge.lean" && e.DeclName != "main" && !strings.HasSuffix(e.DeclName, ".main") && !(e.Origin == "mathstore_own" && e.ArtifactKind == "genuine_disproof" && !e.AxiomsVerified)
+	return !e.HasSorry && path.Base(e.SourcePath) != "Challenge.lean" && !excluded[shortName(e.DeclName)] && !(e.Origin == "mathstore_own" && e.ArtifactKind == "genuine_disproof" && !e.AxiomsVerified)
 }
 
 func root(e CatalogEntry) string {
@@ -95,7 +109,7 @@ func prepare(e CatalogEntry) candidate {
 			LineCount: e.LineCount, StartLine: e.StartLine, EndLine: e.EndLine, LeanToolchain: e.LeanToolchain,
 			AxiomsVerified: e.AxiomsVerified, SourcePath: e.SourcePath, Root: root(e),
 		},
-		module: e.Module, short: e.DeclName[strings.LastIndex(e.DeclName, ".")+1:],
+		module: e.Module, short: shortName(e.DeclName),
 	}
 	c.sig, c.tokens = normalize(e.TypeSignature)
 	for _, w := range e.ConstantsUsed {

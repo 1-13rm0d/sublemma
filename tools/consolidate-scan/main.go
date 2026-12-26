@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/1-13rm0d/sublemma/tools/internal/safefile"
@@ -112,7 +113,7 @@ const (
 	maxRows  = 500000
 )
 
-func readCatalog(r io.Reader, limit int64, lineLimit, rowLimit int) ([]candidate, int, os.FileMode, error) {
+func readCatalog(r io.Reader, limit int64, lineLimit, rowLimit int, opts ScanOptions) ([]candidate, int, os.FileMode, error) {
 	lr := &io.LimitedReader{R: r, N: limit + 1}
 	s := bufio.NewScanner(lr)
 	s.Buffer(make([]byte, 64<<10), lineLimit+2)
@@ -131,7 +132,7 @@ func readCatalog(r io.Reader, limit int64, lineLimit, rowLimit int) ([]candidate
 		if e.Origin == "mathstore_own" {
 			mode = 0600
 		}
-		if eligible(e) {
+		if eligible(e, opts.ExcludeNames) {
 			rows = append(rows, prepare(e))
 		}
 	}
@@ -155,6 +156,21 @@ func checkParents(path string) error {
 	return nil
 }
 
+func parseExcludeNames(csv string) (map[string]bool, error) {
+	names := make(map[string]bool)
+	if csv == "" {
+		return names, nil
+	}
+	for _, token := range strings.Split(csv, ",") {
+		name := strings.TrimSpace(token)
+		if name == "" || strings.ContainsRune(name, '.') || strings.IndexFunc(name, unicode.IsSpace) >= 0 {
+			return nil, fmt.Errorf("--exclude-name: expected a nonempty short name without dots or whitespace, got %q", token)
+		}
+		names[name] = true
+	}
+	return names, nil
+}
+
 func run(args []string, in io.Reader, out, diag io.Writer) error {
 	fs := flag.NewFlagSet("consolidate-scan", flag.ContinueOnError)
 	fs.SetOutput(diag)
@@ -166,6 +182,12 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	top := fs.Int("top", 10, "limit per section")
 	threshold := fs.Float64("min-sim", .45, "minimum similarity (0,1]")
 	summary := fs.Bool("summary", false, "write JSON counts to stderr")
+	var scanOpts ScanOptions
+	fs.Func("exclude-name", "comma-separated short names to exclude (default main,solution, empty disables)", func(csv string) error {
+		names, err := parseExcludeNames(csv)
+		scanOpts.ExcludeNames = names
+		return err
+	})
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,7 +222,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 		}
 		opts.NoAliasInfos = []os.FileInfo{info}
 	}
-	rows, n, mode, err := readCatalog(in, maxInput, maxLine, maxRows)
+	rows, n, mode, err := readCatalog(in, maxInput, maxLine, maxRows, scanOpts)
 	if err != nil {
 		return err
 	}

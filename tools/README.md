@@ -6,6 +6,7 @@
 | [additive-order-cert](additive-order-cert/) | Go | Exact branch-and-bound enumerator and checker for finite additive orders on subsets (`weights`, `amp`, `binary`, `enum`, `md`, `pair-shift`, `cyclic`). |
 | [arith-witness](arith-witness/) | Go | Bounded exact integer witness and counterexample search with Lean 4 certificate output. |
 | [bohr-layercake-cert](bohr-layercake-cert/) | Go | Exact certifier for explicit Brun–Titchmarsh / layer-cake divisor-sum bounds (`erdos:825` Lemma G'). |
+| [catalog-export](catalog-export/) | Go | Read-only normalized JSONL declaration catalog exporter for `sublemma/lemmas/`, `sublemma/proofs/`, and `mathstore.db`. |
 | [certkern](certkern/) | Go | Library for generating and replaying search certificates for monotone circuit lower bounds. |
 | [chebyshev-theta-cert](chebyshev-theta-cert/) | Go | Certificate generator and standalone Lean 4 emitter for Chebyshev's first function inequality `θ(x) < x`. |
 | [circuit-finder](circuit-finder/) | Rust | Index six- and seven-input monotone-circuit proofs and transport them by input permutation or Boolean duality. |

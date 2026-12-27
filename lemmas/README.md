@@ -9,6 +9,11 @@ Import the whole library with `import Sublemma`, or choose one module.
   `flat_baseChange_isFiniteLength_tensor_iff`, `annihilator_baseChange` and
   `supportDim_le_of_flat_local` in `Sublemma.Algebra`. The finite-length result
   assumes a flat local map whose extended maximal ideal is the maximal ideal.
+- `import Sublemma.Analysis.IntegerHorner` provides `floorDiv`, `ceilDiv`,
+  `hornerLo`, `hornerHi`, `hornerLo_sound`, `hornerHi_sound`, `gridPoint`,
+  and `guarded_test_eq_of_eval_eq` in `Sublemma.Analysis.IntegerHorner` for
+  bridging `decide`-verifiable fixed-point integer Horner evaluation to real
+  enclosures.
 - `import Sublemma.Analysis.LinearProjection` provides `proj` and `lift` in
   `Sublemma.Analysis.LinearProjection` for dropping or appending a final coordinate
   in real or complex Euclidean space. The projection is additive and 1-Lipschitz,
@@ -29,9 +34,18 @@ Import the whole library with `import Sublemma`, or choose one module.
   and weights in a commutative semiring. The same namespace contains `pOK`,
   `pOK_cons`, `pOK_rev`, `ok_path` and `ok_cyc` for consecutive constraints
   on Mathlib paths and cycles.
+- `import Sublemma.Data.IntervalBoxSplit` provides `IntInterval`, `BoxTree`,
+  `checkBoxTree`, `exists_splitQ`, `exists_splitR`, `exists_splitH`,
+  `checkBoxTree_sound`, and `checkBoxTree_pointwise` in
+  `Sublemma.Data.IntervalBoxSplit` for generic 3-axis dyadic integer-interval
+  box-splitting certificates.
 - `import Sublemma.Data.PopCount` provides `pop64` and `popNat` in
   `Sublemma.Data.PopCount`. Combine `popNat_eq_popCount` with `popCount_eq_card`
   to count the set bit positions in the lowest `64 * k` bits of a natural number.
+- `import Sublemma.Data.SparseGridWindow` provides `inWindow`, `active`, `core`,
+  `mem_core_active`, `active_bounds`, `mem_core_bounds`, and
+  `mem_filter_window_bounds` in `Sublemma.Data.SparseGridWindow` for pure
+  `Init`/`Nat`/`List` sliding-window sparse-grid index bounds.
 
 The following modules export their names in `Sublemma.NumberTheory`.
 

@@ -242,6 +242,31 @@ type pipeline struct {
 	verifier Verifier
 }
 
+func (p pipeline) lookupTool(name, role string) (toolindex.ToolEntry, bool) {
+	if p.index == nil {
+		return toolindex.ToolEntry{}, false
+	}
+	for _, t := range p.index.Tools {
+		if t.Name == name && t.Role == role {
+			return t, true
+		}
+	}
+	return toolindex.ToolEntry{}, false
+}
+
+func adaptStatementForStage(stmt *parsedStmt, falsify bool) (*adaptedPlan, bool) {
+	if stmt == nil {
+		return nil, false
+	}
+	if falsify {
+		return adaptEvolveCex(stmt)
+	}
+	if plan, ok := adaptFarkasCert(stmt); ok {
+		return plan, true
+	}
+	return adaptArithWitness(stmt)
+}
+
 func (p pipeline) run(ctx context.Context, statement *string, query, domain string) (r result) {
 	start := time.Now()
 	defer func() { r.Wall = time.Since(start).Milliseconds() }()
@@ -260,6 +285,12 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 		return
 	}
 	r.record("statement_audit", "passed", "")
+	var parsed *parsedStmt
+	if statement != nil {
+		if st, err := parseStatement(*statement, true); err == nil {
+			parsed = st
+		}
+	}
 	text := a.text
 	if statement != nil {
 		text += " " + query
@@ -271,6 +302,37 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 	}
 	for _, name := range []string{"falsifier_prepass", "certifier_dispatch"} {
 		falsify := name == "falsifier_prepass"
+		if plan, ok := adaptStatementForStage(parsed, falsify); ok {
+			role := "certifier"
+			if falsify {
+				role = "falsifier"
+			}
+			if tool, found := p.lookupTool(plan.toolName, role); found {
+				if ctx.Err() != nil {
+					r.Reason = ctx.Err().Error()
+					return
+				}
+				r.Matched = append(r.Matched, tool.Name)
+				code, err := p.runner.Run(ctx, tool, plan.nativeQuery)
+				if err != nil || code == "" {
+					r.Reason = tool.Name + " produced no Lean artifact"
+					if err != nil {
+						r.Reason += ": " + err.Error()
+					}
+					r.record(name, "unresolved", r.Reason)
+					continue
+				}
+				r.record(name, "candidate", tool.Name)
+				boundCode, expectedDecl, err := plan.verifyAndBind(code)
+				if err != nil {
+					r.Reason = "statement equivalence rejected: " + err.Error()
+					r.record("kernel_verify", "rejected", r.Reason)
+					return
+				}
+				r.verifyTarget(ctx, p.verifier, boundCode, expectedDecl, plan.refute)
+				return
+			}
+		}
 		matched := false
 		for _, m := range ranked {
 			t := m.Tool
@@ -300,7 +362,8 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 				break
 			}
 			r.record(name, "candidate", t.Name)
-			// A standalone tool certificate cannot establish a separately supplied goal.
+			// A standalone tool certificate cannot establish a separately supplied goal
+			// without an adapter verifying exact theorem-statement equivalence.
 			if statement != nil {
 				r.Reason = "tool artifact not bound to input statement"
 				r.record("kernel_verify", "rejected", r.Reason)

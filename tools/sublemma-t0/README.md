@@ -55,6 +55,43 @@ errors exit nonzero. An escalation is a successful CLI run.
    `propext`, `Classical.choice` and `Quot.sound` (2 MiB response limit).
    Local verification uses the same allowlist. Missing evidence escalates.
 
+## Statement adapters (`--statement`)
+
+When `--statement FILE` contains a self-contained single-target `theorem` or
+`lemma` ending in `:= by sorry` (with optional `Mathlib` imports and balanced
+`namespace`/`section`/`end` blocks, and no extra `axiom`, `def`, `variable`, or
+`open` declarations), `sublemma-t0` can directly translate supported goal shapes
+into native tool inputs:
+
+- **`evolve-cex` (`falsifier_prepass`)**: Extracts finite combinatorial
+  nonexistence parameters (`cap-set DIM TARGET`, `ramsey N S T`,
+  `sidon UNIVERSE TARGET`) from canonical nonexistence goals (e.g.
+  `¬ CapSetExists d k`, `∀ S : Finset (Fin d → ZMod 3), IsCapSet S → S.card < k`,
+  `RamseyNumber s t ≤ n`, `¬ ∃ G : SimpleGraph (Fin n), G.CliqueFree s ∧ Gᶜ.CliqueFree t`,
+  `¬ SidonSetExists u k`, `∀ S : Finset (Fin u), IsSidon S → S.card < k`),
+  verifies the emitted `EvolveCex.<thm> : Internal.checkAll = true` declaration
+  and `EvolveCex.Internal` parameter definitions, and resolves `refuted_t0`
+  after certification.
+- **`arith-witness` (`certifier_dispatch`)**: Parses bounded integer existential
+  (`∃ n, lo ≤ n ∧ n ≤ hi ∧ P n` → `mode: "exists"`, resolving `proved_t0`) and
+  bounded universal (`∀ n, lo ≤ n → n ≤ hi → P n` → `mode: "forall_refute"`,
+  resolving `refuted_t0`) goals into `arith-witness` JSON with
+  `target_theorem`, and verifies exact theorem-statement (or exact negation)
+  equivalence before certification.
+- **`farkas-cert` (`certifier_dispatch`)**: Parses small exact rational (`ℚ`/`Rat`)
+  linear infeasibility (`: False`) and linear-bound (`: c·x ≤ b` / `: c·x ≥ b`)
+  goals (both `Fin N → ℚ` vector form and scalar `(x y : ℚ)` form), computes
+  exact `math/big.Rat` dual multipliers via bounded Simplex, verifies the emitted
+  certificate against the exact extracted constraints, and wraps it in a private
+  helper bridged to a single public theorem with the exact input signature before
+  certification (`proved_t0`).
+
+All statement adapters fail closed: unsupported syntax, nonlinear/unbounded
+systems, extra hypotheses, renamed constants, or any theorem-statement mismatch
+between the emitted artifact and the input `--statement` are rejected (falling
+through on unsupported syntax, or rejecting tampered/mismatched artifacts to
+`escalate_probabilistic`).
+
 ## Native requests
 
 Free text ranks tools. To execute a supported tool, install its binary on
@@ -73,8 +110,10 @@ tool must win its routing stage. Index command templates are never executed.
 
 Missing adapters, binaries or parameters leave a route unresolved. A tool
 certificate answers its native request only. A separate `--statement`
-prevents such an artifact from resolving an unrelated theorem. Multi-target
-artifacts and unsupported declaration names escalate.
+prevents an unbound `--query` artifact from resolving an unrelated theorem;
+only a statement adapter that verifies exact theorem-statement equivalence may
+resolve `--statement`. Multi-target artifacts and unsupported declaration names
+escalate.
 
 ## Verdict
 

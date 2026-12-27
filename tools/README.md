@@ -17,7 +17,9 @@
 | [cube-packing-screen](cube-packing-screen/) | Go | Pair-hull packing certificate generator, verifier, positive-draw falsifier, and Lean 4 emitter for up to 6-bit subcube covers. |
 | [cyclotomic-square-sweep](cyclotomic-square-sweep/) | Go | Exhaustive modular QR sieve and exact `math/big` square check for cyclotomic polynomials `Φ_d(x)`. |
 | [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |
+| [exact-algebra](exact-algebra/) | Go | Exact rational/integer determinant, rank/kernel witness, matrix identity, polynomial identity, and scalar comparison certifier with Mathlib Lean 4 emission. |
 | [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP bounds (Mathlib), plus primal-dual optimality and integral dual witnesses with optional conic support reduction (bare Init). |
+| [finite-enum](finite-enum/) | Go | Bounded exact finite-domain quantifier enumeration, witness/counterexample search, block-design incidence verification, and Lean 4 Core `decide +kernel` emission. |
 | [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
 | [interval-horner-cert](interval-horner-cert/) | Go | Exact dyadic interval and adaptive integer Horner branch-and-bound certifier with chunked bare-`Init` Lean 4 `decide +kernel` emission. |
 | [ldlt-sos-cert](ldlt-sos-cert/) | Go | Exact rational quadratic and Schur split nonnegativity certifier with rational counterexamples and bare-`Init` Lean checks of weighted squares. |

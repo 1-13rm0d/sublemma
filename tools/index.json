@@ -167,6 +167,17 @@
       "invoke_template": "cargo run --locked --manifest-path ./evolve-cex/Cargo.toml -- search -mode cap-set -dim {dim} -target {target} -seed {seed} -max-steps {steps} -out {output}"
     },
     {
+      "name": "exact-algebra",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "linear_algebra",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["determinant", "matrix", "rank", "kernel", "null vector", "polynomial identity", "exact algebra", "bareiss"],
+      "lean_constants": ["Matrix.det", "Matrix.rank", "MvPolynomial"],
+      "invoke_template": "go run ./exact-algebra -spec {spec}"
+    },
+    {
       "name": "farkas-cert",
       "lang": "go",
       "role": "certifier",
@@ -176,6 +187,17 @@
       "keywords": ["farkas", "lp", "linear programming", "weak duality", "duality", "infeasible", "rational inequality", "optimal", "strong duality", "tdi", "integral dual", "caratheodory", "conic support"],
       "lean_constants": ["Rat", "Finset.sum", "LinearMap", "Sublemma.ConicTDI.IsTDI"],
       "invoke_template": "go run ./farkas-cert -spec {spec}"
+    },
+    {
+      "name": "finite-enum",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "combinatorics",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["finite enumeration", "exhaustive search", "quantifier", "block design", "counterexample", "fin", "decide kernel"],
+      "lean_constants": ["Fin", "Fintype"],
+      "invoke_template": "go run ./finite-enum -spec {spec}"
     },
     {
       "name": "gf2-rabin-cert",

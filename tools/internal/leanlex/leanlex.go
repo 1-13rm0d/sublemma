@@ -157,6 +157,12 @@ func RawStringEnd(s string, i int) int {
 // Returns the byte index immediately after the closing quote, or -1 if the
 // literal, any hole, or any nested literal/comment/escaped identifier is unclosed.
 func scanInterpolatedStringEnd(s string, i int) int {
+	return scanInterpolation(s, i, nil)
+}
+
+// scanInterpolation optionally collects hole tokens in source order, including
+// their enclosing braces. Nested strings share the same iterative scan.
+func scanInterpolation(s string, i int, holes *[]Token) int {
 	n := len(s)
 	if i < 0 || i+2 >= n || s[i+1] != '!' || s[i+2] != '"' {
 		return -1
@@ -185,6 +191,9 @@ func scanInterpolatedStringEnd(s string, i int) int {
 				_, w := runeAt(s, j+1)
 				j += 1 + w
 			case '{':
+				if holes != nil {
+					*holes = append(*holes, Token{Kind: TokenOther, Start: j, End: j + 1})
+				}
 				stack[top] = 1
 				j++
 			default:
@@ -201,6 +210,7 @@ func scanInterpolatedStringEnd(s string, i int) int {
 			j += w
 			continue
 		}
+		start, kind := j, TokenOther
 		switch {
 		case s[j] == '}':
 			stack[top]--
@@ -214,27 +224,32 @@ func scanInterpolatedStringEnd(s string, i int) int {
 			} else {
 				j = n
 			}
+			continue
 		case strings.HasPrefix(s[j:], "/-"):
 			end, unclosed := BlockCommentEnd(s, j)
 			if unclosed {
 				return -1
 			}
 			j = end
+			continue
 		case s[j] == 'r' && j+1 < n && (s[j+1] == '#' || s[j+1] == '"') &&
 			(j == 0 || s[j-1] != '`'):
 			if size := RawStringEnd(s[j:], 0); size >= 0 {
+				kind = TokenRawString
 				j += size
-				continue
-			}
-			if hasRawStringOpener(s, j) {
+			} else if hasRawStringOpener(s, j) {
 				return -1
+			} else {
+				kind = TokenIdent
+				j = scanIdentPart(s, j)
 			}
-			j = scanIdentPart(s, j)
 		case (s[j] == 's' || s[j] == 'm' || s[j] == 'f') && j+2 < n && s[j+1] == '!' && s[j+2] == '"' &&
 			(j == 0 || s[j-1] != '`'):
 			stack = append(stack, 0)
+			kind = TokenString // Mark the literal boundary before its own holes.
 			j += 3
 		case s[j] == '"':
+			kind = TokenString
 			end := StringEnd(s, j, true)
 			if end < 0 {
 				return -1
@@ -242,6 +257,7 @@ func scanInterpolatedStringEnd(s string, i int) int {
 			j = end
 		case s[j] == '\'':
 			if end := CharLiteralEnd(s, j); end >= 0 {
+				kind = TokenChar
 				j = end
 			} else {
 				j++
@@ -249,6 +265,7 @@ func scanInterpolatedStringEnd(s string, i int) int {
 		case '0' <= s[j] && s[j] <= '9':
 			j = numeralEnd(s, j)
 		case strings.HasPrefix(s[j:], "«") || isIdentStart(r):
+			kind = TokenIdent
 			end := scanIdentPart(s, j)
 			if end < 0 {
 				return -1
@@ -263,6 +280,9 @@ func scanInterpolatedStringEnd(s string, i int) int {
 			j = end
 		default:
 			j += w
+		}
+		if holes != nil {
+			*holes = append(*holes, Token{Kind: kind, Start: start, End: j})
 		}
 	}
 	return -1

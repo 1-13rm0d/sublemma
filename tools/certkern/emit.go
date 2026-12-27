@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/1-13rm0d/sublemma/tools/internal/leanlex"
 )
 
 // MaxEmitBytes is the size limit for an emitted file.
@@ -81,17 +83,18 @@ var DefaultEmit = EmitOpts{HexDigits: 20}
 // ---------------------------------------------------------------- template
 
 var (
-	reIdent   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	reUnit    = regexp.MustCompile(`(?m)^namespace PEqualNP\.Outside\.(\w+)$`)
-	reFormula = regexp.MustCompile(`(?m)^def f \(x : Fin 10 → Bool\) : Bool := (.*)$`)
-	reChunk   = regexp.MustCompile(`^def r(\d+)_(\d+) : `)
-	reChunkNm = regexp.MustCompile(`^r([0-9]+)_([0-9]+)$`)
-	reTabLine = regexp.MustCompile(`^(def r\d+_\d+|def q\d+|abbrev T\d+) : `)
-	reZkLine  = regexp.MustCompile(`^theorem zk\d+ : `)
-	reTProof  = regexp.MustCompile(`^lemma (t\d+|rw\d+|hQ) : ∀ e ∈ `)
-	reEdge    = regexp.MustCompile(`\(x (\d+) && x (\d+)\)`)
-	valueKeys = []string{"NN", "AA", "HX", "HY", "segsX", "segsY", "rawP", "TG", "EF", "slQ"}
-	blockKeys = []string{"TABLES", "ZKS", "TPROOFS", "IROOT"}
+	reIdent       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	reUnit        = regexp.MustCompile(`(?m)^namespace PEqualNP\.Outside\.(\w+)$`)
+	reFormula     = regexp.MustCompile(`(?m)^def f \(x : Fin 10 → Bool\) : Bool := (.*)$`)
+	reChunk       = regexp.MustCompile(`^def r(\d+)_(\d+) : `)
+	reChunkNm     = regexp.MustCompile(`^r([0-9]+)_([0-9]+)$`)
+	reTabLine     = regexp.MustCompile(`^(def r\d+_\d+|def q\d+|abbrev T\d+) : `)
+	reTableHeader = regexp.MustCompile(`^abbrev T[1-9][0-9]* : List \(ℕ × ℕ\) := `)
+	reZkLine      = regexp.MustCompile(`^theorem zk\d+ : `)
+	reTProof      = regexp.MustCompile(`^lemma (t\d+|rw\d+|hQ) : ∀ e ∈ `)
+	reEdge        = regexp.MustCompile(`\(x (\d+) && x (\d+)\)`)
+	valueKeys     = []string{"NN", "AA", "HX", "HY", "segsX", "segsY", "rawP", "TG", "EF", "slQ"}
+	blockKeys     = []string{"TABLES", "ZKS", "TPROOFS", "IROOT"}
 )
 
 const setOpts = "set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\n"
@@ -651,21 +654,18 @@ func CheckEmitted(s string) error {
 	}
 	lines := strings.Split(s, "\n")
 	ns := ""
+	start := -1
 	end := -1
 	for i, ln := range lines {
 		if strings.HasPrefix(ln, "import ") && ln != "import PEqualNP.Defs" {
 			return fmt.Errorf("line %d: foreign import %q", i+1, ln)
-		}
-		for _, bad := range []string{"#print", "sorry", "admit", "axiom ", "#eval", "native_decide"} {
-			if strings.Contains(ln, bad) {
-				return fmt.Errorf("line %d: forbidden %q", i+1, bad)
-			}
 		}
 		if strings.HasPrefix(ln, "namespace ") {
 			if ns != "" || !strings.HasPrefix(ln, "namespace PEqualNP.Outside.") {
 				return fmt.Errorf("line %d: unexpected %q", i+1, ln)
 			}
 			ns = strings.TrimPrefix(ln, "namespace ")
+			start = i
 		}
 		if ns != "" && ln == "end "+ns {
 			end = i
@@ -681,5 +681,31 @@ func CheckEmitted(s string) error {
 		}
 		return fmt.Errorf("top-level content outside namespace: %.60q", ln)
 	}
-	return nil
+	// Emit needs the single PEqualNP.Defs import, table abbreviations, and
+	// scoped resource options. Blank only the exact allowed import line(s)
+	// before the namespace and normalize only the exact generated headers inside
+	// the namespace, retaining all expressions and proofs for the strict shared
+	// lint pass (with AllowImports: false).
+	for i := 0; i < start; i++ {
+		if lines[i] == "import PEqualNP.Defs" {
+			lines[i] = ""
+		}
+	}
+	for i := start + 1; i < end; i++ {
+		if reTableHeader.MatchString(lines[i]) {
+			lines[i] = "def" + strings.TrimPrefix(lines[i], "abbrev")
+		}
+		if i >= start+3 && reZkLine.MatchString(lines[i]) &&
+			lines[i-2]+"\n"+lines[i-1]+"\n" == setOpts {
+			clean := strings.TrimRight(leanlex.BlankComments(lines[i], leanlex.BlankOptions{
+				MultilineStrings: true,
+				FullCharLiterals: true,
+			}), " \t\r")
+			if strings.HasSuffix(clean, " := by decide +kernel") {
+				lines[i-2], lines[i-1] = "", ""
+			}
+		}
+	}
+	s = strings.Join(lines, "\n")
+	return leanlex.LintArtifact(s, leanlex.LintOptions{})
 }

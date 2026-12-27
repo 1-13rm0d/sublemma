@@ -49,7 +49,6 @@ type analysis struct {
 	hole       int
 }
 
-var forbidden = regexp.MustCompile(`\b(sorry|admit|sorryAx|native_decide|ofReduceBool|trustCompiler)\b`)
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$`)
 
 type declInfo struct {
@@ -102,7 +101,8 @@ func auditTarget(src string, artifact bool, expectedDecl string) (analysis, erro
 	var stack []byte
 	var words, ns []string
 	var wordStarts []int
-	for _, t := range leanlex.Lex(src) {
+	rawToks := leanlex.Lex(src)
+	for _, t := range rawToks {
 		if t.Unclosed {
 			return a, errors.New("unclosed Lean token")
 		}
@@ -133,8 +133,10 @@ func auditTarget(src string, artifact bool, expectedDecl string) (analysis, erro
 		return a, errors.New("empty or comment-only input")
 	}
 	a.text = strings.Join(words, " ")
-	if artifact && forbidden.MatchString(a.text) {
-		return a, errors.New("forbidden Lean primitive")
+	if artifact {
+		if err := leanlex.LintTokens(src, rawToks, leanlex.LintOptions{PrimitivesOnly: true}); err != nil {
+			return a, err
+		}
 	}
 	var decls []declInfo
 	nameCount := map[string]int{}

@@ -8,6 +8,7 @@ permissions:
 jobs:
   hygiene:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,6 +50,7 @@ jobs:
 
   go-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,7 +64,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          raw=$(tr -d '\r\n' < lemmas/lean-toolchain)
+          mapfile -t lines < lemmas/lean-toolchain
+          if (( ${#lines[@]} != 1 )); then
+            echo 'expected exactly one line in lemmas/lean-toolchain' >&2
+            exit 1
+          fi
+          raw=${lines[0]%$'\r'}
           if [[ ! $raw =~ ^leanprover/lean4:(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?)$ ]]; then
             printf 'unsupported lemmas/lean-toolchain: %q\n' "$raw" >&2
             exit 1
@@ -89,7 +96,8 @@ jobs:
           url="https://github.com/leanprover/lean4/releases/download/${LEAN_TAG}/lean-${LEAN_VER}-linux.tar.zst"
           rm -rf -- "$dest" "$archive"
           mkdir -p -- "$dest"
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$archive" "$url"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 \
+            --connect-timeout 15 --max-time 300 -o "$archive" "$url"
           tar --zstd -xf "$archive" -C "$dest" --strip-components=1
           rm -f -- "$archive"
       - name: Expose bare-Init Lean 4 binary
@@ -102,7 +110,10 @@ jobs:
           [[ ! -L "$lean_bin" && -f "$lean_bin" && -x "$lean_bin" ]] || { echo "missing executable regular lean binary: $lean_bin" >&2; exit 1; }
           version_out=$("$lean_bin" --version)
           printf '%s\n' "$version_out"
-          [[ "$version_out" == *"version ${LEAN_VER}"* ]] || { echo "unexpected lean version: $version_out" >&2; exit 1; }
+          if [[ ! $version_out =~ (^|[^A-Za-z0-9._-])"version $LEAN_VER"([^A-Za-z0-9._-]|$) ]]; then
+            echo "unexpected lean version: $version_out" >&2
+            exit 1
+          fi
           printf '%s\n' "${RUNNER_TEMP}/lean-core/bin" >> "$GITHUB_PATH"
           printf 'SUBLEMMA_LEAN_BIN=%s\n' "$lean_bin" >> "$GITHUB_ENV"
       - name: Run Go tests

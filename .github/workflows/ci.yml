@@ -57,6 +57,56 @@ jobs:
         with:
           go-version-file: tools/go.mod
           cache: false
+      - name: Resolve pinned Lean 4 toolchain
+        id: lean-toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw=$(tr -d '\r\n' < lemmas/lean-toolchain)
+          if [[ ! $raw =~ ^leanprover/lean4:(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?)$ ]]; then
+            printf 'unsupported lemmas/lean-toolchain: %q\n' "$raw" >&2
+            exit 1
+          fi
+          tag="${BASH_REMATCH[1]}"
+          ver="${tag#v}"
+          printf 'tag=%s\nver=%s\n' "$tag" "$ver" >> "$GITHUB_OUTPUT"
+      - name: Cache bare-Init Lean 4 toolchain
+        id: lean-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-core
+          key: lean-core-linux-x86_64-${{ steps.lean-toolchain.outputs.tag }}
+      - name: Install bare-Init Lean 4 toolchain
+        if: steps.lean-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          LEAN_TAG: ${{ steps.lean-toolchain.outputs.tag }}
+          LEAN_VER: ${{ steps.lean-toolchain.outputs.ver }}
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/lean-core"
+          archive="${RUNNER_TEMP}/lean-${LEAN_VER}-linux.tar.zst"
+          url="https://github.com/leanprover/lean4/releases/download/${LEAN_TAG}/lean-${LEAN_VER}-linux.tar.zst"
+          rm -rf -- "$dest" "$archive"
+          mkdir -p -- "$dest"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$archive" "$url"
+          tar --zstd -xf "$archive" -C "$dest" --strip-components=1
+          rm -f -- "$archive"
+      - name: Expose bare-Init Lean 4 binary
+        shell: bash
+        env:
+          LEAN_VER: ${{ steps.lean-toolchain.outputs.ver }}
+        run: |
+          set -euo pipefail
+          lean_bin="${RUNNER_TEMP}/lean-core/bin/lean"
+          [[ ! -L "$lean_bin" && -f "$lean_bin" && -x "$lean_bin" ]] || { echo "missing executable regular lean binary: $lean_bin" >&2; exit 1; }
+          version_out=$("$lean_bin" --version)
+          printf '%s\n' "$version_out"
+          [[ "$version_out" == *"version ${LEAN_VER}"* ]] || { echo "unexpected lean version: $version_out" >&2; exit 1; }
+          printf '%s\n' "${RUNNER_TEMP}/lean-core/bin" >> "$GITHUB_PATH"
+          printf 'SUBLEMMA_LEAN_BIN=%s\n' "$lean_bin" >> "$GITHUB_ENV"
       - name: Run Go tests
         working-directory: tools
+        env:
+          SUBLEMMA_REQUIRE_LEAN_CORE: "1"
         run: go test -race -count=1 ./...

@@ -1,0 +1,51 @@
+version: v0.4
+project:
+  name: Block sensitivity vs. sensitivity separation (exponent > 2.144208)
+  description: >
+    Proves an asymptotic separation between block sensitivity and sensitivity
+    for total Boolean functions achieving exponent 2.144208 via a 1U + 4P
+    5-stage composition pairing signed89 (G = 89, K = 7, J1 = 5, J2 = 3, J3 = 3),
+    Paley-2699, and signed181 with fiber parameters d = [15, 29, 14, 15]
+    (blockFactor = 1,151,631,259,716,895,949, resetFactor = 265,031,343,
+    raw exponent 2.1442094396 > 2.144208).
+  authors: ["1-13rm0d"]
+  license: Apache-2.0
+  responsible_maintainers: ["1-13rm0d"]
+classification:
+  arxiv: ["cs.CC", "math.CO"]
+sources:
+  - title: "Block sensitivity vs. sensitivity (2.144208): signed89 + Paley-2699 + signed181 composition"
+    authors: ["1-13rm0d"]
+    id: https://prove2.me/theorems/fb7da8a1-8bd8-51b4-a0b1-a1eaf64c9e8f
+    type: other
+    relationship: formalizes
+status:
+  scope: >
+    Self-contained Lean 4 proof of BooleanSensitivity2144208.main establishing
+    that for every eps > 0 and S >= 2 there exists a total Boolean function
+    f : (Fin n -> Bool) -> Bool with sensitivity f >= S and
+    blockSensitivity f >= (sensitivity f) ^ (2.144208 - eps).
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+alignment:
+  namespace: BooleanSensitivity2144208
+  statements:
+    - source: https://prove2.me/theorems/fb7da8a1-8bd8-51b4-a0b1-a1eaf64c9e8f
+      lean: BooleanSensitivity2144208.main
+      module: Solution
+      status: exact
+      notes: >
+        Packages the verified signed89 + Paley-2699 + signed181 1U + 4P
+        composition proof and all finite numeric and tournament certificates
+        into a standalone v4.35.0-rc2 Lake project.
+automation:
+  methods:
+    - method: other
+      tool_setup: >
+        Ported from verified Lean v4.33.1 Prove2Me proofs to Lean v4.35.0-rc2
+        module syntax and verified locally with lake build and #print axioms.
+review:
+  status: >
+    Local mechanical checks with Lean v4.35.0-rc2 include lake build and
+    axiom inspection of Solution.

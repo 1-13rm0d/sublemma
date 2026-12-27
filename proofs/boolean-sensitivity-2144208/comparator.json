@@ -1,0 +1,14 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["BooleanSensitivity2144208.main"],
+  "definition_names": [
+    "BooleanSensitivity2144208.flip",
+    "BooleanSensitivity2144208.sensitivityAt",
+    "BooleanSensitivity2144208.sensitivity",
+    "BooleanSensitivity2144208.blockSensitivityAt",
+    "BooleanSensitivity2144208.blockSensitivity",
+    "BooleanSensitivity2144208.AchievesExponent"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

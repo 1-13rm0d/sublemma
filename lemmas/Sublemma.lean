@@ -1,12 +1,15 @@
 module
 
 public import Sublemma.Algebra.FlatBaseChange
+public import Sublemma.Analysis.IntegerHorner
 public import Sublemma.Analysis.LinearProjection
 public import Sublemma.Analysis.LogBounds
 public import Sublemma.Combinatorics.GraphCounting
 public import Sublemma.Combinatorics.GraphDecomposition
 public import Sublemma.Combinatorics.Peeling
+public import Sublemma.Data.IntervalBoxSplit
 public import Sublemma.Data.PopCount
+public import Sublemma.Data.SparseGridWindow
 public import Sublemma.NumberTheory.Arithmetic
 public import Sublemma.NumberTheory.CoveringSystems
 public import Sublemma.NumberTheory.OddPerfectSignedRepunit

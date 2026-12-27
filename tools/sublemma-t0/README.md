@@ -102,9 +102,9 @@ tool must win its routing stage. Index command templates are never executed.
   `evolve-cex sidon UNIVERSE TARGET` search with seed 42 and 500000 steps.
   These requests challenge nonexistence of a witness of the specified size.
 - `abundance-tree-cert`, `arith-witness`, `chebyshev-theta-cert`,
-  `farkas-cert`, `gf2-rabin-cert` and `orbit-cert` accept their native JSON
-  after the name. The adapter uses `-spec` and `-emit`. Mathlib imports
-  require a suitably configured verifier.
+  `farkas-cert`, `gf2-rabin-cert`, `interval-horner-cert` and `orbit-cert`
+  accept their native JSON after the name. The adapter uses `-spec` and `-emit`.
+  Mathlib imports require a suitably configured verifier.
 - `spoof-opn-check` and `rect-cover-screen` take their native JSON via
   `-spec` and produce no Lean artifact. Their exit codes cannot resolve a goal.
 

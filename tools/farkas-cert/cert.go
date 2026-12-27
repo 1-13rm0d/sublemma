@@ -27,16 +27,17 @@ type Constraint struct {
 	RHS    string   `json:"rhs"`    // exact rational string
 }
 
-// Spec describes an exact rational Farkas infeasibility or weak-duality bound certificate.
+// Spec describes an exact rational Farkas or LP certificate.
 type Spec struct {
-	Mode        string       `json:"mode"`                  // "infeasible" or "bound"
+	Mode        string       `json:"mode"` // infeasible, bound, optimal, or tdi
+	Primal      []string     `json:"primal,omitempty"`
 	NumVars     int          `json:"num_vars"`
 	NonnegVars  bool         `json:"nonneg_vars,omitempty"` // if true, assumes x_j >= 0 for all j
 	Constraints []Constraint `json:"constraints"`
-	Multipliers []string     `json:"multipliers"`           // one exact rational string per constraint
-	Objective   []string     `json:"objective,omitempty"`   // required for mode="bound"
-	Sense       string       `json:"sense,omitempty"`       // "ub" (c.x <= bound) or "lb" (c.x >= bound)
-	Bound       string       `json:"bound,omitempty"`       // required for mode="bound"
+	Multipliers []string     `json:"multipliers"`         // one exact rational string per constraint
+	Objective   []string     `json:"objective,omitempty"` // required for bound, optimal, and tdi
+	Sense       string       `json:"sense,omitempty"`     // "ub" (c.x <= bound) or "lb" (c.x >= bound)
+	Bound       string       `json:"bound,omitempty"`     // required for bound, optimal, and tdi
 	Namespace   string       `json:"namespace,omitempty"`
 	Theorem     string       `json:"theorem,omitempty"`
 }
@@ -50,27 +51,31 @@ type normRow struct {
 	Y      *big.Rat
 }
 
-// Result summarizes a verified Farkas/weak-duality certificate.
+// Result summarizes a verified Farkas or LP certificate.
 type Result struct {
-	OK           bool     `json:"ok"`
-	Mode         string   `json:"mode"`
-	NumVars      int      `json:"num_vars"`
-	NumRows      int      `json:"num_constraints"`
-	ActiveRows   int      `json:"active_constraints"`
-	NonnegVars   bool     `json:"nonneg_vars"`
-	Sense        string   `json:"sense,omitempty"`
-	CombinedRHS  string   `json:"combined_rhs"`
-	TargetBound  string   `json:"target_bound,omitempty"`
-	ResidualSum  []string `json:"combined_coeffs"`
-	Namespace    string   `json:"namespace"`
-	Theorem      string   `json:"theorem"`
-	EmittedPath  string   `json:"emitted_path,omitempty"`
-	EmittedBytes int      `json:"emitted_bytes,omitempty"`
+	OK                bool     `json:"ok"`
+	Multipliers       []string `json:"multipliers,omitempty"`
+	IntegralDual      bool     `json:"integral_dual,omitempty"`
+	ReductionReverted bool     `json:"reduction_reverted,omitempty"`
+	Mode              string   `json:"mode"`
+	NumVars           int      `json:"num_vars"`
+	NumRows           int      `json:"num_constraints"`
+	ActiveRows        int      `json:"active_constraints"`
+	NonnegVars        bool     `json:"nonneg_vars"`
+	Sense             string   `json:"sense,omitempty"`
+	CombinedRHS       string   `json:"combined_rhs"`
+	TargetBound       string   `json:"target_bound,omitempty"`
+	ResidualSum       []string `json:"combined_coeffs"`
+	Namespace         string   `json:"namespace"`
+	Theorem           string   `json:"theorem"`
+	EmittedPath       string   `json:"emitted_path,omitempty"`
+	EmittedBytes      int      `json:"emitted_bytes,omitempty"`
 }
 
 // VerifiedCert retains the normalized exact rows for Lean 4 emission.
 type VerifiedCert struct {
 	Spec      Spec
+	Primal    []*big.Rat
 	Rows      []normRow
 	CombRHS   *big.Rat
 	CombCoeff []*big.Rat
@@ -110,8 +115,16 @@ func formatRat(r *big.Rat) string {
 
 // Verify checks the entire rational certificate fail-closed using exact big.Rat arithmetic.
 func Verify(spec Spec) (*VerifiedCert, error) {
-	if spec.Mode != "infeasible" && spec.Mode != "bound" {
-		return nil, fmt.Errorf("invalid mode %q (want \"infeasible\" or \"bound\")", spec.Mode)
+	return verify(spec, false, false)
+}
+
+func verify(spec Spec, integral, reduce bool) (*VerifiedCert, error) {
+	optimal := spec.Mode == "optimal" || spec.Mode == "tdi"
+	if !optimal && (integral || reduce || spec.Primal != nil) {
+		return nil, errors.New("primal and dual options require optimal or tdi mode")
+	}
+	if !optimal && spec.Mode != "infeasible" && spec.Mode != "bound" {
+		return nil, fmt.Errorf("invalid mode %q (want infeasible, bound, optimal or tdi)", spec.Mode)
 	}
 	if spec.NumVars <= 0 || spec.NumVars > maxVars {
 		return nil, fmt.Errorf("num_vars=%d out of range [1, %d]", spec.NumVars, maxVars)
@@ -129,11 +142,10 @@ func Verify(spec Spec) (*VerifiedCert, error) {
 		return nil, fmt.Errorf("invalid Lean namespace %q", spec.Namespace)
 	}
 	if spec.Theorem == "" {
-		if spec.Mode == "infeasible" {
-			spec.Theorem = "infeasible_cert"
-		} else {
-			spec.Theorem = "bound_cert"
-		}
+		spec.Theorem = spec.Mode + "_cert"
+	}
+	if optimal && spec.Theorem == "optimal_upper_bound" {
+		return nil, errors.New("optimal_upper_bound is reserved for the universal theorem")
 	}
 	if !leanIdentRE.MatchString(spec.Theorem) || strings.Contains(spec.Theorem, ".") {
 		return nil, fmt.Errorf("invalid Lean theorem name %q (must be a single identifier)", spec.Theorem)
@@ -164,12 +176,6 @@ func Verify(spec Spec) (*VerifiedCert, error) {
 	}
 
 	rows := make([]normRow, len(spec.Constraints))
-	combCoeff := make([]*big.Rat, spec.NumVars)
-	for j := range combCoeff {
-		combCoeff[j] = new(big.Rat)
-	}
-	combRHS := new(big.Rat)
-	active := 0
 
 	for i, c := range spec.Constraints {
 		if len(c.Coeffs) != spec.NumVars {
@@ -233,18 +239,13 @@ func Verify(spec Spec) (*VerifiedCert, error) {
 			return nil, fmt.Errorf("constraint[%d].kind %q invalid (want \"le\", \"ge\", or \"eq\")", i, c.Kind)
 		}
 
-		// Accumulate y * row
-		if nr.Y.Sign() != 0 {
-			active++
-			for j := 0; j < spec.NumVars; j++ {
-				term := new(big.Rat).Mul(nr.Y, nr.Coeffs[j])
-				combCoeff[j].Add(combCoeff[j], term)
-			}
-			combRHS.Add(combRHS, new(big.Rat).Mul(nr.Y, nr.RHS))
-		}
 		rows[i] = nr
 	}
 
+	combCoeff, combRHS, active := combine(rows, spec.NumVars)
+	if optimal {
+		return verifyOptimal(spec, rows, combCoeff, combRHS, active, integral || spec.Mode == "tdi", reduce)
+	}
 	if active == 0 {
 		return nil, errors.New("certificate has no non-zero multipliers")
 	}
@@ -335,4 +336,25 @@ func Verify(spec Spec) (*VerifiedCert, error) {
 		BoundRat:  boundRat,
 		Result:    res,
 	}, nil
+}
+
+// combine computes the exact normal and RHS of the weighted system.
+func combine(rows []normRow, n int) ([]*big.Rat, *big.Rat, int) {
+	coeff := make([]*big.Rat, n)
+	for j := range coeff {
+		coeff[j] = new(big.Rat)
+	}
+	rhs := new(big.Rat)
+	active := 0
+	for _, r := range rows {
+		if r.Y.Sign() == 0 {
+			continue
+		}
+		active++
+		for j, x := range r.Coeffs {
+			coeff[j].Add(coeff[j], new(big.Rat).Mul(r.Y, x))
+		}
+		rhs.Add(rhs, new(big.Rat).Mul(r.Y, r.RHS))
+	}
+	return coeff, rhs, active
 }

@@ -32,6 +32,13 @@ Import the whole library with `import Sublemma`, or choose one module.
   `cyclic_localFbs_zero`, `localFC_compose_le`, `blockSens_iterCompose_le_prodFC`,
   and `localCert_le_block_decomposition` in
   `Sublemma.Combinatorics.BooleanSensitivity`.
+- `import Sublemma.Combinatorics.ConicTDI` provides rational support reduction
+  (`conic_caratheodory_rat`), finite lattice generation by flooring
+  (`gordan_hilbert_basis_zonotope`), and `tdi_of_active_cone_hilbert_basis`
+  in `Sublemma.ConicTDI`. The last theorem extends a representation by tight
+  rows of an integral objective maximized at a feasible point to an integral
+  dual of equal value. `integral_rhs_of_integral_faces` requires every row to
+  attain its RHS and every nonempty exposed face to contain a lattice point.
 - `import Sublemma.Combinatorics.GraphDecomposition` provides `saturate` and
   `restrictDecomposition` in `Sublemma.Combinatorics`. Extend a finite graph
   until vertices below a degree bound form a clique, or restrict an edge

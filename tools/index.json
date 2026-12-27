@@ -266,6 +266,17 @@
       "invoke_template": "go run ./orbit-cert -spec {spec}"
     },
     {
+      "name": "pell-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["pell", "stormer", "lehmer", "smooth pair", "lucas sequence", "continued fraction"],
+      "lean_constants": ["IsSmooth", "pellX", "pellY"],
+      "invoke_template": "go run ./pell-cert -mode solve -spec {spec}"
+    },
+    {
       "name": "physics-cert-pack",
       "lang": "go",
       "role": "utility",
@@ -341,6 +352,17 @@
       "keywords": ["resolution dag", "resolution", "php 4 3", "pigeonhole", "box abstraction"],
       "lean_constants": [],
       "invoke_template": "go run ./res-dag-check -php43 -format json"
+    },
+    {
+      "name": "residue-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "number_theory",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["residue", "covering system", "modular obstruction", "power lift", "multiplicative order", "zmod"],
+      "lean_constants": ["ZMod", "Int.ModEq", "orderOf"],
+      "invoke_template": "go run ./residue-cert -spec {spec}"
     },
     {
       "name": "rup-hints",

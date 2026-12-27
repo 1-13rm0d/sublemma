@@ -26,6 +26,7 @@
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
 | [mincut-gh-cert](mincut-gh-cert/) | Go | Verify exact rational flows, minimum cuts and terminal Gomory–Hu trees with bare-`Init` Lean proofs. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
+| [pell-cert](pell-cert/) | Go | Størmer–Lehmer gap-1 `S`-smooth pair completeness certifier via exact Pell fundamental units and bare-`Init` Lean 4 proof emission. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
 | [premise-search](premise-search/) | Go | Deterministic zero-ML hybrid BM25 + Lean constant overlap premise and template retriever over `catalog-export` JSONL. |
 | [prime-bound-cert](prime-bound-cert/) | Go | Verify primality certificates and prime bounds, select witnesses, and emit Lean proofs for supported modes. |
@@ -33,6 +34,7 @@
 | [rectangle-repair](rectangle-repair/) | Go | Find two-rectangle repairs for partial Boolean matrix covers or return a verifiable odd-cycle obstruction. |
 | [repunit-pair-sieve](repunit-pair-sieve/) | Go | Deterministic sieve for ruling out simultaneous odd-prime repunit equalities `L_n(r) = p = L_m(s)`. |
 | [res-dag-check](res-dag-check/) | Go | Ordinary-resolution proof DAG verifier and `PHP(4,3)` box-abstraction replay checker. |
+| [residue-cert](residue-cert/) | Go | Offline modular covering-system, obstruction/search, power-lift, and multiplicative-order certifier with Mathlib Lean 4 emission. |
 | [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
 | [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
 | [sublemma-t0](sublemma-t0/) | Go | Audit a statement, route deterministic tools and verify Lean proofs or counterexamples. |

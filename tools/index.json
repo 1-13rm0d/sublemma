@@ -195,7 +195,7 @@
       "domain": "real_analysis",
       "verify_mode": "lean_core",
       "input_format": "json_spec",
-      "keywords": ["interval", "horner", "dyadic", "branch and bound", "box split", "enclosure", "qmc"],
+      "keywords": ["interval", "horner", "bernstein", "bernstein positivity", "dyadic", "branch and bound", "box split", "enclosure", "qmc"],
       "lean_constants": ["BoxTree", "IntInterval", "hornerLo", "hornerHi"],
       "invoke_template": "go run ./interval-horner-cert -spec {spec}"
     },

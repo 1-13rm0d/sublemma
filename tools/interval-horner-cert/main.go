@@ -66,6 +66,43 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if spec.Mode == modeBernsteinPositivity {
+		if *emitPath != "" {
+			fmt.Fprintf(stderr, "emit Lean failed: lean emission is not supported for bernstein_positivity mode\n")
+			return 2
+		}
+		res, err := VerifyBernstein(spec)
+		if err != nil {
+			fmt.Fprintf(stderr, "certificate rejected: %v\n", err)
+			return 1
+		}
+		if *format == "json" {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(res); err != nil {
+				fmt.Fprintf(stderr, "write json: %v\n", err)
+				return 2
+			}
+		} else {
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "interval-horner-cert %s (mode=%s, relation=%s 0, degree=%d, domain=[%s, %s])\n",
+				res.ID, res.Mode, res.Relation, *res.Degree, res.DomainLower, res.DomainUpper)
+			fmt.Fprintf(&sb, "verified=%d/%d, min_bernstein_coeff=%s, ok=%t\n",
+				res.VerifiedCount, len(res.BernsteinSubintervals), res.MinBernsteinCoeff, res.OK)
+			if res.Reason != "" {
+				fmt.Fprintf(&sb, "reason: %s\n", res.Reason)
+			}
+			if _, err := io.WriteString(stdout, sb.String()); err != nil {
+				fmt.Fprintf(stderr, "write text: %v\n", err)
+				return 2
+			}
+		}
+		if !res.OK {
+			return 1
+		}
+		return 0
+	}
+
 	vc, err := Certify(spec)
 	if err != nil {
 		fmt.Fprintf(stderr, "certificate rejected: %v\n", err)

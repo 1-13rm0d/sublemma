@@ -52,7 +52,7 @@ Exit codes: `0` certified, `1` certificate/bound rejected, `2` CLI/JSON/I/O erro
 }
 ```
 
-- Provide either `horner_coeffs` (univariate scaled integer Horner with adaptive degree escalation from `min_k_deg` to `k_deg`) or `terms` (multivariate `[{coeff, eq, er, eh}]` over a 1D/2D/3D `(q, r, h)` box).
+- Provide either `horner_coeffs` (univariate scaled integer Horner with adaptive degree escalation from `min_k_deg` to `k_deg`), `terms` (multivariate `[{coeff, eq, er, eh}]` over a 1D/2D/3D `(q, r, h)` box), or `mode: "bernstein_positivity"` (exact-rational `*big.Rat` Bernstein-basis positivity over contiguous rational subintervals with `O(d^2)` Horner cross-checking and a `500,000` combined workload cap `len(subintervals)*(degree+1)^2`; `-emit` is not supported in `bernstein_positivity` mode).
 - `max_leaves_per_chunk` is hard-capped at `130` `BoxTree` leaves per chunk; when `total_leaves > max_leaves_per_chunk`, the emitter automatically splits the certified `BoxTree` into `<= max_leaves_per_chunk` chunks grouped into Level-1 sub-band namespaces (`Band_0`, `Band_1`, ...) and stitches them at Level 2 with `exists_splitQ` / `exists_splitR` / `exists_splitH`.
 
 ## Trust Boundary & Verification

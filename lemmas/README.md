@@ -21,10 +21,23 @@ Import the whole library with `import Sublemma`, or choose one module.
 - `import Sublemma.Analysis.LogBounds` provides `checkLogUB` and
   `log_nat_le_scaled` in `Sublemma.Analysis.LogBounds`. For positive `S`,
   a successful integer check proves `S * Real.log m ≤ c`.
+- `import Sublemma.Combinatorics.BooleanSensitivity` provides `flip`, `flipBlock`,
+  `weight`, `localSens`, `sens`, `valSens`, `localBlockSens`, `blockSens`,
+  `localFbs`, `localFC`, `FC`, `localCert`, together with
+  `flip_reversal_iff`, `sharedWireEquiv`, `minimal_on_point_sensitivity_wall`,
+  `cyclic_localFbs_zero`, `localFC_compose_le`, `blockSens_iterCompose_le_prodFC`,
+  and `localCert_le_block_decomposition` in
+  `Sublemma.Combinatorics.BooleanSensitivity`.
 - `import Sublemma.Combinatorics.GraphDecomposition` provides `saturate` and
   `restrictDecomposition` in `Sublemma.Combinatorics`. Extend a finite graph
   until vertices below a degree bound form a clique, or restrict an edge
   partition into bounded-degree forests along an injective graph map.
+- `import Sublemma.Combinatorics.OrientedGraph` provides `OrientedGraph` in
+  `Sublemma.Combinatorics`, with `OrientedGraph.edgeCount`,
+  `OrientedGraph.alpha`, `OrientedGraph.avgOutDeg`,
+  `OrientedGraph.turan_conservation_nat`, and
+  `OrientedGraph.turan_conservation_real` for exact Turán conservation on
+  finite oriented graphs.
 - `import Sublemma.Combinatorics.Peeling` provides `colourByPeeling` and
   `simpleGraph_colourByPeeling` in `Sublemma.Combinatorics`. To colour a finite
   set with `k > 0` colours, it suffices to colour its nonempty subsets of

@@ -4,8 +4,10 @@ public import Sublemma.Algebra.FlatBaseChange
 public import Sublemma.Analysis.IntegerHorner
 public import Sublemma.Analysis.LinearProjection
 public import Sublemma.Analysis.LogBounds
+public import Sublemma.Combinatorics.BooleanSensitivity
 public import Sublemma.Combinatorics.GraphCounting
 public import Sublemma.Combinatorics.GraphDecomposition
+public import Sublemma.Combinatorics.OrientedGraph
 public import Sublemma.Combinatorics.Peeling
 public import Sublemma.Data.IntervalBoxSplit
 public import Sublemma.Data.PopCount

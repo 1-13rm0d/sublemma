@@ -46,3 +46,17 @@ jobs:
               END { if (!NR) { print "empty file"; exit 1 } }
             ' < "$file" || fail 'Lean hygiene failed'
           done
+
+  go-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Run Go tests
+        working-directory: tools
+        run: go test -race -count=1 ./...

@@ -28,24 +28,33 @@ type BoxNode struct {
 
 // CertResult summarizes a verified interval-horner-cert run.
 type CertResult struct {
-	OK                bool   `json:"ok"`
-	ID                string `json:"id"`
-	Mode              string `json:"mode"` // "horner" or "terms"
-	Sense             string `json:"sense"`
-	Strict            bool   `json:"strict"`
-	Target            string `json:"target"`
-	Scale             string `json:"scale"`
-	TotalLeaves       int    `json:"total_leaves"`
-	MaxDepthReached   int    `json:"max_depth_reached"`
-	NumChunks         int    `json:"num_chunks"`
-	MaxChunkLeaves    int    `json:"max_chunk_leaves"`
-	NumBands          int    `json:"num_bands"`
-	Hierarchical      bool   `json:"hierarchical"`
-	MaxLeavesPerChunk int    `json:"max_leaves_per_chunk"`
-	Namespace         string `json:"namespace"`
-	Theorem           string `json:"theorem"`
-	EmittedPath       string `json:"emitted_path,omitempty"`
-	EmittedBytes      int    `json:"emitted_bytes,omitempty"`
+	OK                    bool                         `json:"ok"`
+	ID                    string                       `json:"id"`
+	Mode                  string                       `json:"mode"` // "horner", "terms", or "bernstein_positivity"
+	Sense                 string                       `json:"sense,omitempty"`
+	Strict                bool                         `json:"strict,omitempty"`
+	Relation              string                       `json:"relation,omitempty"`
+	Target                string                       `json:"target"`
+	Scale                 string                       `json:"scale,omitempty"`
+	Degree                *int                         `json:"degree,omitempty"`
+	DomainLower           string                       `json:"domain_lower,omitempty"`
+	DomainUpper           string                       `json:"domain_upper,omitempty"`
+	CoverageOK            bool                         `json:"coverage_ok,omitempty"`
+	VerifiedCount         int                          `json:"verified_count,omitempty"`
+	MinBernsteinCoeff     string                       `json:"min_bernstein_coeff,omitempty"`
+	BernsteinSubintervals []BernsteinSubintervalResult `json:"bernstein_subintervals,omitempty"`
+	Reason                string                       `json:"reason,omitempty"`
+	TotalLeaves           int                          `json:"total_leaves,omitempty"`
+	MaxDepthReached       int                          `json:"max_depth_reached,omitempty"`
+	NumChunks             int                          `json:"num_chunks,omitempty"`
+	MaxChunkLeaves        int                          `json:"max_chunk_leaves,omitempty"`
+	NumBands              int                          `json:"num_bands,omitempty"`
+	Hierarchical          bool                         `json:"hierarchical,omitempty"`
+	MaxLeavesPerChunk     int                          `json:"max_leaves_per_chunk,omitempty"`
+	Namespace             string                       `json:"namespace,omitempty"`
+	Theorem               string                       `json:"theorem,omitempty"`
+	EmittedPath           string                       `json:"emitted_path,omitempty"`
+	EmittedBytes          int                          `json:"emitted_bytes,omitempty"`
 }
 
 // VerifiedCert bundles the parsed spec, certified BoxTree, and chunking metadata.

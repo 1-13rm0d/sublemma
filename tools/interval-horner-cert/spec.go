@@ -52,23 +52,29 @@ type TermSpec struct {
 
 // Spec is the strict JSON input for interval-horner-cert.
 type Spec struct {
-	ID                string     `json:"id,omitempty"`
-	Scale             string     `json:"scale"`
-	Domain            DomainSpec `json:"domain"`
-	HornerCoeffs      []string   `json:"horner_coeffs,omitempty"`
-	Seed              string     `json:"seed,omitempty"`
-	Terms             []TermSpec `json:"terms,omitempty"`
-	Sense             string     `json:"sense"`  // "ge" or "le"
-	Strict            bool       `json:"strict"` // true for > / <, false for >= / <=
-	Target            string     `json:"target"`
-	KDeg              int        `json:"k_deg,omitempty"`
-	MinKDeg           int        `json:"min_k_deg,omitempty"`
-	MaxDepth          int        `json:"max_depth,omitempty"`
-	MaxLeaves         int        `json:"max_leaves,omitempty"`
-	MaxLeavesPerChunk int        `json:"max_leaves_per_chunk,omitempty"`
-	MaxChunksPerBand  int        `json:"max_chunks_per_band,omitempty"`
-	Namespace         string     `json:"namespace,omitempty"`
-	Theorem           string     `json:"theorem,omitempty"`
+	ID                string                     `json:"id,omitempty"`
+	Mode              string                     `json:"mode,omitempty"` // "" (horner/terms) or "bernstein_positivity"
+	Scale             string                     `json:"scale,omitempty"`
+	Domain            DomainSpec                 `json:"domain,omitzero"`
+	HornerCoeffs      []string                   `json:"horner_coeffs,omitempty"`
+	Seed              string                     `json:"seed,omitempty"`
+	Terms             []TermSpec                 `json:"terms,omitempty"`
+	Sense             string                     `json:"sense,omitempty"` // "ge" or "le"
+	Strict            bool                       `json:"strict,omitempty"`
+	Target            string                     `json:"target,omitempty"`
+	KDeg              int                        `json:"k_deg,omitempty"`
+	MinKDeg           int                        `json:"min_k_deg,omitempty"`
+	MaxDepth          int                        `json:"max_depth,omitempty"`
+	MaxLeaves         int                        `json:"max_leaves,omitempty"`
+	MaxLeavesPerChunk int                        `json:"max_leaves_per_chunk,omitempty"`
+	MaxChunksPerBand  int                        `json:"max_chunks_per_band,omitempty"`
+	Namespace         string                     `json:"namespace,omitempty"`
+	Theorem           string                     `json:"theorem,omitempty"`
+	Relation          string                     `json:"relation,omitempty"`
+	Degree            *int                       `json:"degree,omitempty"`
+	Coeffs            []string                   `json:"coeffs,omitempty"`
+	BernsteinDomain   *BernsteinDomainSpec       `json:"bernstein_domain,omitempty"`
+	Subintervals      []BernsteinSubintervalSpec `json:"subintervals,omitempty"`
 }
 
 // IntInterval is a closed integer interval [Lo, Hi].
@@ -166,6 +172,12 @@ var reservedLeanIdent = map[string]bool{
 }
 
 func validateSpec(s Spec) (*ParsedSpec, error) {
+	if s.Mode != "" {
+		return nil, fmt.Errorf("unsupported mode %q for horner/terms certification", s.Mode)
+	}
+	if s.Relation != "" || s.Degree != nil || s.Coeffs != nil || s.BernsteinDomain != nil || s.Subintervals != nil {
+		return nil, errors.New("bernstein_positivity fields require mode=\"bernstein_positivity\"")
+	}
 	ps := &ParsedSpec{
 		ID:        s.ID,
 		Sense:     s.Sense,

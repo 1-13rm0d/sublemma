@@ -46,6 +46,11 @@ Import the whole library with `import Sublemma`, or choose one module.
   `simpleGraph_colourByPeeling` in `Sublemma.Combinatorics`. To colour a finite
   set with `k > 0` colours, it suffices to colour its nonempty subsets of
   minimum internal degree at least `k`.
+- `import Sublemma.Combinatorics.CutSubmodularity` provides `CapGraph`,
+  `cut_submodular_posimodular`, `minCut_uncross_of_disjoint`,
+  `minCut_uncross_components`, `contraction_exact` and `gomory_hu_witness_transfer`
+  in `Sublemma.Combinatorics`. Contracted cuts are represented by preimages
+  containing or avoiding each component in full.
 - `import Sublemma.Combinatorics.GraphCounting` provides `cnt`, `cnt_iso` and
   `cnt_sum` in `Sublemma.Combinatorics.GraphCounting` for finite colour types
   and weights in a commutative semiring. The same namespace contains `pOK`,

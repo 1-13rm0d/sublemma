@@ -1,0 +1,101 @@
+theorem flipCost (es : List Edge) (Y : Nat -> Bool) :
+    cost (fun x => !Y x) es = cost Y es := by
+  induction es with
+  | nil => rfl
+  | cons e es ih => simp [cost, ih]
+
+def facing (w : Witness) (r x : Nat) : Bool :=
+  if side w r then side w x else !side w x
+
+theorem facingCost (es : List Edge) (w : Witness) (r : Nat) :
+    cost (facing w r) es = cost (side w) es := by
+  unfold facing
+  cases side w r
+  . exact flipCost es (side w)
+  . rfl
+
+-- A tree edge is on the path exactly when its fundamental cut separates r and s.
+def onPath (r s : Nat) (w : Witness) : Bool := side w r != side w s
+
+def nextVertex (x : Nat) (w : Witness) := if w.u = x then w.v else w.u
+
+def route (ts : List Witness) (r s : Nat) : Nat -> Nat -> Bool
+  | 0, x => x == s
+  | n+1, x => if x = s then true else
+    match ts.find? (fun w => onPath r s w && (onPath x s w && (w.u == x || w.v == x))) with
+    | none => false
+    | some w => route ts r s n (nextVertex x w)
+
+theorem crossing (ts : List Witness) (r s : Nat) (Y : Nat -> Bool)
+    (hs : Y s = false) (n x : Nat) (hx : Y x = true)
+    (h : route ts r s n x = true) :
+    Exists fun w => And (Membership.mem ts w) (And (onPath r s w = true) (Y w.u != Y w.v)) := by
+  induction n generalizing x with
+  | zero => simp [route] at h; simp [h, hs] at hx
+  | succ n ih =>
+    have ne : Not (x = s) := by intro eq; simp [eq, hs] at hx
+    rw [route, ite_eq_right ne] at h
+    split at h
+    . contradiction
+    . rename_i w hw
+      have pred := List.find?_some hw
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at pred
+      by_cases he : Y w.u = Y w.v
+      . apply ih _ _ h
+        unfold nextVertex
+        rcases pred.2.2 with h1 | h2
+        . simp [h1, <- he, hx]
+        . split <;> simp [he, h2, hx]
+      . exact Exists.intro w (And.intro (List.mem_of_find?_eq_some hw)
+          (And.intro pred.1 (by simp [he])))
+
+def least (ts : List Witness) (r s : Nat) (w : Witness) : Bool :=
+  onPath r s w && ts.all (fun a => !onPath r s a || decide (w.label <= a.label))
+
+def pairs (ks : List Nat) (ts : List Witness) : Bool :=
+  ks.all fun r => ks.all fun s => r == s ||
+    (route ts r s ks.length r && ts.any (least ts r s))
+
+def fundamental (ts : List Witness) (w : Witness) : Bool :=
+  ts.all fun a => (w.u == a.u && w.v == a.v) || side w a.u == side w a.v
+
+theorem allPairs (n : Nat) (xs : List Nat) (es : List Edge)
+    (ks : List Nat) (ts : List Witness) (g : graphOK n xs es = true)
+    (v : (ts.all (valid xs es)) = true) (p : pairs ks ts = true)
+    (r s : Nat) (hr : Membership.mem ks r) (hs : Membership.mem ks s) (ne : Not (r = s)) :
+    Exists fun w => And (Membership.mem ts w) (And (least ts r s w = true)
+      (And (cost (facing w r) es = w.label) (IsMinCut es r s (facing w r)))) := by
+  simp only [pairs, List.all_eq_true, Bool.or_eq_true, Bool.and_eq_true,
+    beq_iff_eq, List.any_eq_true] at p
+  have path := (p r hr s hs).resolve_left ne
+  cases path.2 with
+  | intro w hw =>
+    have h := hw.2
+    simp only [least, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true', decide_eq_true_eq] at h
+    have all := List.all_eq_true.mp v
+    have vw := all w hw.1
+    simp only [valid, Bool.and_eq_true, decide_eq_true_eq] at vw
+    have c : cost (facing w r) es = w.label := (facingCost es w r).trans vw.1.2
+    refine Exists.intro w (And.intro hw.1 (And.intro hw.2 (And.intro c ?_)))
+    refine And.intro ?_ (And.intro ?_ ?_)
+    . unfold facing; cases side w r <;> rfl
+    . have sep := h.1
+      simp only [onPath] at sep
+      unfold facing
+      cases h1 : side w r <;> cases h2 : side w s <;> simp [h1, h2] at sep |-
+    . intro Y yr ys
+      rw [c]
+      cases crossing ts r s Y ys ks.length r yr path.1 with
+      | intro a ha =>
+        have lo := (h.2 a ha.1).resolve_left (by simp [ha.2.1])
+        have facts := graphFacts n xs es g
+        have bound := weak xs es a facts.1 facts.2 (all a ha.1)
+        apply Int.le_trans lo
+        have diff := ha.2.2
+        cases hu : Y a.u <;> cases hv : Y a.v
+        . simp [hu, hv] at diff
+        . rw [<- flipCost es Y]
+          exact bound _ (by simp [hu]) (by simp [hv])
+        . exact bound Y hu hv
+        . simp [hu, hv] at diff

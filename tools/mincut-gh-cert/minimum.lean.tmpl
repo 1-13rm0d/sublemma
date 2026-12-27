@@ -1,0 +1,70 @@
+-- Enumerate both choices at every nonterminal for the mathematical value.
+-- The certificate proves equality without evaluating this exponential search.
+def search (es : List Edge) (r s : Nat) : List Nat -> (Nat -> Bool) -> Int
+  | [], Y => cost Y es
+  | x :: xs, Y => if x = r || x = s then search es r s xs Y else
+    min (search es r s xs Y) (search es r s xs (fun z => x == z || Y z))
+
+def minCutValue (es : List Edge) (r s : Nat) (xs : List Nat) :=
+  search es r s xs (fun z => z == r)
+
+theorem value_eq (es : List Edge) (r s : Nat) (X : Nat -> Bool)
+    (h : IsMinCut es r s X) (xs : List Nat)
+    (cover : forall x, X x = true -> Membership.mem xs x) :
+    minCutValue es r s xs = cost X es := by
+  have ne : Not (s = r) := by intro e; have a := h.1; rw [<- e, h.2.1] at a; contradiction
+  have lo (ys : List Nat) (Y : Nat -> Bool) (a : Y r = true) (b : Y s = false) :
+      cost X es <= search es r s ys Y := by
+    induction ys generalizing Y with
+    | nil => exact h.2.2 Y a b
+    | cons x ys ih =>
+      rw [search]
+      split
+      . exact ih Y a b
+      . rename_i hx
+        simp at hx
+        exact Int.le_min.mpr (And.intro (ih Y a b) (ih _ (by simp [a]) (by simp [hx.2,b])))
+  have hi (ys : List Nat) (Y : Nat -> Bool)
+      (sub : forall z, Y z = true -> X z = true)
+      (rest : forall z, X z = true -> Or (Y z = true) (Membership.mem ys z))
+      (a : Y r = true) : search es r s ys Y <= cost X es := by
+    induction ys generalizing Y with
+    | nil =>
+      have eq : Y = X := by
+        funext z
+        have l := sub z
+        have u := rest z
+        cases hy : Y z <;> cases hz : X z <;> simp_all
+      rw [eq, search]
+      exact Int.le_refl _
+    | cons x ys ih =>
+      have step (miss : X x = true -> Y x = true) : search es r s ys Y <= cost X es := by
+        apply ih Y sub _ a
+        intro z hz
+        have t := rest z hz
+        simp only [List.mem_cons] at t
+        rcases t with t | t | t
+        . exact Or.inl t
+        . subst z; exact Or.inl (miss hz)
+        . exact Or.inr t
+      rw [search]
+      split
+      . rename_i hx
+        simp at hx
+        rcases hx with hx | hx
+        . exact step (by simp [hx,a])
+        . exact step (by simp [hx,h.2.1])
+      . by_cases hx : X x = true
+        . apply Int.le_trans (Int.min_le_right _ _)
+          apply ih _ _ _ (by simp [a])
+          . intro z hz; simp at hz
+            rcases hz with hz | hz
+            . rw [<- hz]; exact hx
+            . exact sub z hz
+          . intro z hz
+            have t := rest z hz
+            simp only [List.mem_cons] at t
+            simp; grind
+        . exact Int.le_trans (Int.min_le_left _ _) (step (by simp [hx]))
+  exact Int.le_antisymm (hi xs _ (by intro z hz; simp at hz; simp [hz,h.1])
+    (fun z hz => Or.inr (cover z hz)) (by simp)) (lo xs _ (by simp) (by simp [ne]))

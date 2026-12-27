@@ -384,23 +384,13 @@ type artifactPolicy struct {
 	allowPrivateThmName string
 }
 
-var forbiddenArtifactKeywords = map[string]bool{
-	"variable": true, "variables": true, "open": true, "export": true,
-	"notation": true, "infix": true, "infixl": true, "infixr": true, "prefix": true, "postfix": true,
-	"macro": true, "macro_rules": true, "syntax": true, "declare_syntax_cat": true,
-	"elab": true, "elab_rules": true, "run_cmd": true, "run_tac": true,
-	"axiom": true, "opaque": true, "abbrev": true, "constant": true, "constants": true,
-	"structure": true, "class": true, "inductive": true, "coinductive": true, "instance": true, "deriving": true,
-	"mutual": true, "prelude": true, "initialize": true, "builtin_initialize": true,
-	"register_simp_attr": true, "register_option": true, "set_option": true,
-	"universe": true, "universes": true, "attribute": true, "example": true,
-	"local": true, "scoped": true, "noncomputable": true, "partial": true, "unsafe": true, "meta": true,
-}
-
 // extractPublicTheorem parses an emitted Lean artifact under a strict top-level
 // allowlist (blocking context smuggling, constant shadowing, and unexpected
 // declarations) and extracts the unique public theorem/lemma signature.
 func extractPublicTheorem(src string, pol artifactPolicy) (*parsedStmt, error) {
+	if err := leanlex.LintArtifact(src, leanlex.LintOptions{AllowImports: pol.allowMathlibImports}); err != nil {
+		return nil, err
+	}
 	toks, err := lexLeanTokens(src)
 	if err != nil {
 		return nil, err
@@ -409,14 +399,8 @@ func extractPublicTheorem(src string, pol artifactPolicy) (*parsedStmt, error) {
 	var found *parsedStmt
 	for i := 0; i < len(toks); i++ {
 		w := toks[i].text
-		if forbiddenArtifactKeywords[w] || strings.HasPrefix(w, "#") || (w == "@" && i+1 < len(toks) && toks[i+1].text == "[") {
-			return nil, errors.New("forbidden artifact construct: " + w)
-		}
 		switch w {
 		case "import":
-			if !pol.allowMathlibImports {
-				return nil, errors.New("imports forbidden in artifact")
-			}
 			if i+1 >= len(toks) || !identifier.MatchString(toks[i+1].text) {
 				return nil, errors.New("invalid artifact import")
 			}

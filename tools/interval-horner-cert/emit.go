@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -415,44 +414,5 @@ private theorem exists_splitH {q r h : IntInterval} (m : Int)
 // lintLeanSource enforces bare-Init ASCII hygiene, balanced delimiters, and zero
 // forbidden trust-boundary primitives before writing emitted Lean output.
 func lintLeanSource(src string) error {
-	for i := 0; i < len(src); i++ {
-		if src[i] > 127 {
-			return fmt.Errorf("non-ASCII byte 0x%02x at offset %d", src[i], i)
-		}
-	}
-	toks := leanlex.Lex(src)
-	var stack []byte
-	for _, t := range toks {
-		if t.Unclosed {
-			return errors.New("unclosed Lean token in emitted source")
-		}
-		if t.Kind == leanlex.TokenLineComment || t.Kind == leanlex.TokenBlockComment {
-			continue
-		}
-		w := src[t.Start:t.End]
-		if len(w) == 1 {
-			if strings.Contains("([{", w) {
-				stack = append(stack, w[0])
-			} else if idx := strings.Index(")]}", w); idx >= 0 {
-				if len(stack) == 0 || stack[len(stack)-1] != "([{"[idx] {
-					return errors.New("unbalanced delimiter in emitted source")
-				}
-				stack = stack[:len(stack)-1]
-			}
-		}
-		for _, seg := range strings.Split(w, ".") {
-			switch seg {
-			case "sorry", "admit", "sorryAx", "native_decide", "ofReduceBool", "trustCompiler",
-				"axiom", "partial", "unsafe", "import", "set_option":
-				return fmt.Errorf("forbidden Lean token %q in emitted source", w)
-			}
-		}
-		if strings.HasPrefix(w, "#") {
-			return fmt.Errorf("forbidden command %q in emitted source", w)
-		}
-	}
-	if len(stack) != 0 {
-		return errors.New("unclosed delimiter in emitted source")
-	}
-	return nil
+	return leanlex.LintArtifact(src, leanlex.LintOptions{RequireASCII: true, AllowDataDecls: true})
 }

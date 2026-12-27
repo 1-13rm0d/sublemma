@@ -263,16 +263,32 @@ func TestCheckEmittedFailClosed(t *testing.T) {
 	if err := CheckEmitted(ok); err != nil {
 		t.Fatal(err)
 	}
+	withDef := func(code string) string { return strings.Replace(ok, "def a : Nat := 1", code, 1) }
+	if err := CheckEmitted(withDef(`def a := "sorry #print" -- admit`)); err != nil {
+		t.Fatal(err)
+	}
 	for name, s := range map[string]string{
-		"size":    ok + strings.Repeat("-- pad\n", MaxEmitBytes/7+1),
-		"import":  strings.Replace(ok, "import PEqualNP.Defs", "import Mathlib", 1),
-		"sorry":   strings.Replace(ok, "def a : Nat := 1", "def a : Nat := sorry", 1),
-		"axiom":   strings.Replace(ok, "def a : Nat := 1", "axiom a : False", 1),
-		"native":  strings.Replace(ok, "def a : Nat := 1", "theorem a : 1 = 1 := by native_decide", 1),
-		"noNs":    "import PEqualNP.Defs\ndef a : Nat := 1\n",
-		"twoNs":   strings.Replace(ok, "def a : Nat := 1", "namespace PEqualNP.Outside.L_Y", 1),
-		"foreign": strings.Replace(ok, "namespace PEqualNP.Outside.L_X", "namespace Foo", 1),
-		"outside": ok + "def leak : Nat := 2\n",
+		"abbrev":          withDef("abbrev Evil := Nat"),
+		"tableBody":       withDef("abbrev T1 : List (ℕ × ℕ) := Lean.ofReduceBool"),
+		"option":          withDef("set_option maxHeartbeats 0 in\ndef a := 1"),
+		"wrongTarget":     withDef(setOpts + "theorem evil : True := by decide +kernel"),
+		"changedOpts":     withDef(strings.Replace(setOpts, "100000", "100001", 1) + "theorem zk0 : True := by decide +kernel"),
+		"commentSpoof":    withDef(setOpts + "theorem zk0 : True := by simp -- := by decide +kernel"),
+		"beforeNamespace": "abbrev T1 : List (ℕ × ℕ) := []\n" + ok,
+		"proof":           withDef(setOpts + "theorem zk0 : Lean.ofReduceBool = true := by decide +kernel"),
+		"hole":            withDef(`def a := s!"{Lean.trustCompiler}"`),
+		"size":            ok + strings.Repeat("-- pad\n", MaxEmitBytes/7+1),
+		"import":          strings.Replace(ok, "import PEqualNP.Defs", "import Mathlib", 1),
+		"indentedImport":  " import Mathlib\n" + ok,
+		"tabImport":       "import\tMathlib\n" + ok,
+		"newlineImport":   "import\nMathlib\n" + ok,
+		"sorry":           withDef("def a : Nat := sorry"),
+		"axiom":           withDef("axiom a : False"),
+		"native":          withDef("theorem a : 1 = 1 := by native_decide"),
+		"noNs":            "import PEqualNP.Defs\ndef a : Nat := 1\n",
+		"twoNs":           withDef("namespace PEqualNP.Outside.L_Y"),
+		"foreign":         strings.Replace(ok, "namespace PEqualNP.Outside.L_X", "namespace Foo", 1),
+		"outside":         ok + "def leak : Nat := 2\n",
 	} {
 		if err := CheckEmitted(s); err == nil {
 			t.Errorf("CheckEmitted(%s) accepted", name)

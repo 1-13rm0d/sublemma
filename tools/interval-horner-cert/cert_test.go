@@ -226,6 +226,9 @@ func TestTamperAndSoundnessNegativeControls(t *testing.T) {
 			{"import", "import Mathlib\n" + good},
 			{"axiom", "axiom evil : False\n" + good},
 			{"eval_cmd", good + "\n#eval 1\n"},
+			{"infix", good + "\ninfix:50 " + `" ~ " => Eq`},
+			{"export", good + "\nexport Nat (add)\n"},
+			{"attribute", good + "\n@[simp] def sneaky := 1\n"},
 			{"non_ascii", good + "\n-- non-ascii: ≤\n"},
 			{"unbalanced", good + "\n(\n"},
 		} {

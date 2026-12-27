@@ -50,7 +50,7 @@ func (commands) Run(ctx context.Context, t toolindex.ToolEntry, query string) (s
 			}
 			args = append(args, "-"+k, v)
 		}
-	case "spoof-opn-check", "rect-cover-screen", "abundance-tree-cert", "arith-witness", "chebyshev-theta-cert", "farkas-cert", "gf2-rabin-cert", "orbit-cert":
+	case "spoof-opn-check", "rect-cover-screen", "abundance-tree-cert", "arith-witness", "chebyshev-theta-cert", "farkas-cert", "gf2-rabin-cert", "interval-horner-cert", "orbit-cert":
 		if err := os.WriteFile(input, []byte(spec), 0600); err != nil {
 			return "", err
 		}

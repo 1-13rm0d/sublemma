@@ -19,6 +19,7 @@
 | [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |
 | [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP weak-duality certificates. |
 | [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
+| [interval-horner-cert](interval-horner-cert/) | Go | Exact dyadic interval and adaptive integer Horner branch-and-bound certifier with chunked bare-`Init` Lean 4 `decide +kernel` emission. |
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |

@@ -222,6 +222,17 @@
       "invoke_template": "go run ./lrat-pack -standalone {cnf} {lrat}"
     },
     {
+      "name": "mincut-gh-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "combinatorics",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["minimum cut", "max flow", "Gomory-Hu", "cut tree", "multigraph"],
+      "lean_constants": ["IsMinCut", "minCutValue", "gomory_hu_sound", "cut_submodular_posimodular"],
+      "invoke_template": "go run ./mincut-gh-cert -spec {spec}"
+    },
+    {
       "name": "orbit-cert",
       "lang": "go",
       "role": "certifier",

@@ -22,6 +22,7 @@
 | [interval-horner-cert](interval-horner-cert/) | Go | Exact dyadic interval and adaptive integer Horner branch-and-bound certifier with chunked bare-`Init` Lean 4 `decide +kernel` emission. |
 | [ldlt-sos-cert](ldlt-sos-cert/) | Go | Exact rational quadratic and Schur split nonnegativity certifier with rational counterexamples and bare-`Init` Lean checks of weighted squares. |
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
+| [mincut-gh-cert](mincut-gh-cert/) | Go | Verify exact rational flows, minimum cuts and terminal Gomory–Hu trees with bare-`Init` Lean proofs. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
 | [premise-search](premise-search/) | Go | Deterministic zero-ML hybrid BM25 + Lean constant overlap premise and template retriever over `catalog-export` JSONL. |

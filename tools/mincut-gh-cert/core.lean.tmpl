@@ -1,0 +1,125 @@
+structure Edge where
+  u : Nat
+  v : Nat
+  cap : Int
+
+structure Witness where
+  u : Nat
+  v : Nat
+  label : Int
+  flow : List Int
+  cut : List Nat
+
+def side (w : Witness) (x : Nat) : Bool := w.cut.contains x
+
+def cost (Y : Nat -> Bool) : List Edge -> Int
+  | [] => 0
+  | e :: es => (if Y e.u = Y e.v then 0 else e.cap) + cost Y es
+
+def net (x : Nat) : List Edge -> List Int -> Int
+  | e :: es, f :: fs =>
+    ((if x = e.u then f else 0) - (if x = e.v then f else 0)) + net x es fs
+  | _, _ => 0
+
+def bounded : List Edge -> List Int -> Bool
+  | [], [] => true
+  | e :: es, f :: fs => decide (-e.cap <= f) && decide (f <= e.cap) && bounded es fs
+  | _, _ => false
+
+def total (g : Nat -> Int) : List Nat -> Int
+  | [] => 0
+  | x :: xs => g x + total g xs
+
+theorem linear (a b c : Nat -> Int) (xs : List Nat) :
+    total (fun x => (a x - b x) + c x) xs =
+    total a xs - total b xs + total c xs := by
+  induction xs with
+  | nil => simp [total]
+  | cons x xs ih => simp only [total, ih]; omega
+
+theorem point (a : Nat) (f : Int) (Y : Nat -> Bool) (xs : List Nat) (h : xs.Nodup) :
+    total (fun x => if Y x then (if x = a then f else 0) else 0) xs =
+      if Membership.mem xs a then (if Y a then f else 0) else 0 := by
+  induction xs with
+  | nil => simp [total]
+  | cons x xs ih =>
+    have ha := (List.nodup_cons.mp h).1
+    have hb := (List.nodup_cons.mp h).2
+    by_cases hx : x = a
+    . subst x; simp [total, ih hb, ha]
+    . simp [total, ih hb, hx, Ne.symm hx]
+
+theorem dual (Y : Nat -> Bool) (xs : List Nat) (h : xs.Nodup)
+    (es : List Edge) (fs : List Int)
+    (ends : forall e, Membership.mem es e -> And (Membership.mem xs e.u) (Membership.mem xs e.v))
+    (b : bounded es fs = true) :
+    total (fun x => if Y x then net x es fs else 0) xs <= cost Y es := by
+  induction es generalizing fs with
+  | nil =>
+    simp only [net, ite_self, cost]
+    clear ends b
+    induction xs with
+    | nil => simp [total]
+    | cons x xs ih => simpa [total] using ih (List.nodup_cons.mp h).2
+  | cons e es ih =>
+    cases fs with
+    | nil => simp [bounded] at b
+    | cons f fs =>
+      simp only [bounded, Bool.and_eq_true, decide_eq_true_eq] at b
+      simp only [List.forall_mem_cons] at ends
+      have ht := ih fs ends.2 b.2
+      have id : (fun x => if Y x then net x (e :: es) (f :: fs) else 0) =
+          (fun x => ((if Y x then (if x = e.u then f else 0) else 0) -
+            (if Y x then (if x = e.v then f else 0) else 0)) +
+            (if Y x then net x es fs else 0)) := by
+        funext x; cases Y x <;> simp [net]
+      rw [id, linear (fun x => if Y x then (if x = e.u then f else 0) else 0)
+        (fun x => if Y x then (if x = e.v then f else 0) else 0)
+        (fun x => if Y x then net x es fs else 0), point _ _ _ _ h, point _ _ _ _ h,
+        ite_eq_left ends.1.1, ite_eq_left ends.1.2, cost]
+      cases Y e.u <;> cases Y e.v <;> simp <;> omega
+
+def valid (xs : List Nat) (es : List Edge) (w : Witness) : Bool :=
+  xs.contains w.u && xs.contains w.v && w.u != w.v &&
+  decide w.cut.Nodup && w.cut.all xs.contains && side w w.u && !side w w.v &&
+  bounded es w.flow && decide (cost (side w) es = w.label) &&
+  xs.all (fun x => decide (net x es w.flow =
+    if x = w.u then w.label else if x = w.v then -w.label else 0))
+
+def IsMinCut (es : List Edge) (r s : Nat) (X : Nat -> Bool) : Prop :=
+  And (X r = true) (And (X s = false)
+    (forall Y : Nat -> Bool, Y r = true -> Y s = false -> cost X es <= cost Y es))
+
+theorem weak (xs : List Nat) (es : List Edge) (w : Witness)
+    (h : xs.Nodup) (ends : forall e, Membership.mem es e ->
+      And (Membership.mem xs e.u) (Membership.mem xs e.v))
+    (ok : valid xs es w = true) (Y : Nat -> Bool)
+    (hu : Y w.u = true) (hv : Y w.v = false) : w.label <= cost Y es := by
+  simp only [valid, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    List.contains_iff_mem] at ok
+  have eq : total (fun x => if Y x then net x es w.flow else 0) xs =
+      total (fun x => if Y x then (if x = w.u then w.label else 0) else 0) xs := by
+    have bal := ok.2
+    clear ok ends h
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [List.forall_mem_cons] at bal
+      rw [total, total, ih bal.2, bal.1]
+      by_cases hx : x = w.v
+      . simp [hx, hv]
+      . simp [hx]
+  have d := dual Y xs h es w.flow ends ok.1.1.2
+  rw [eq, point _ _ _ _ h, ite_eq_left ok.1.1.1.1.1.1.1.1.1, hu] at d
+  exact d
+
+def graphOK (n : Nat) (xs : List Nat) (es : List Edge) : Bool :=
+  decide xs.Nodup && xs.all (fun x => decide (x < n)) &&
+  es.all (fun e => xs.contains e.u && xs.contains e.v && decide (0 <= e.cap))
+
+theorem graphFacts (n : Nat) (xs : List Nat) (es : List Edge) (h : graphOK n xs es = true) :
+    And xs.Nodup (forall e, Membership.mem es e ->
+      And (Membership.mem xs e.u) (Membership.mem xs e.v)) := by
+  simp only [graphOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    List.contains_iff_mem] at h
+  exact And.intro h.1.1 (fun e he => (h.2 e he).1)

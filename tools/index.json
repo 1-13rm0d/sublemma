@@ -200,6 +200,17 @@
       "invoke_template": "go run ./interval-horner-cert -spec {spec}"
     },
     {
+      "name": "ldlt-sos-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "real_analysis",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["ldlt", "sum of squares", "sos", "quadratic", "schur complement", "positive semidefinite", "sturm"],
+      "lean_constants": ["checkLDLT", "weightedSOS", "IsSumSq", "mvPoly_quad_nonneg_of_ldlt", "mvPoly_schur_split_univariate_quad"],
+      "invoke_template": "go run ./ldlt-sos-cert -spec {spec}"
+    },
+    {
       "name": "lrat-pack",
       "lang": "go",
       "role": "certifier",

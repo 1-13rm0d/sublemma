@@ -173,8 +173,8 @@
       "domain": "optimization_lp",
       "verify_mode": "mathlib",
       "input_format": "json_spec",
-      "keywords": ["farkas", "lp", "linear programming", "weak duality", "duality", "infeasible", "rational inequality"],
-      "lean_constants": ["Rat", "Finset.sum", "LinearMap"],
+      "keywords": ["farkas", "lp", "linear programming", "weak duality", "duality", "infeasible", "rational inequality", "optimal", "strong duality", "tdi", "integral dual", "caratheodory", "conic support"],
+      "lean_constants": ["Rat", "Finset.sum", "LinearMap", "Sublemma.ConicTDI.IsTDI"],
       "invoke_template": "go run ./farkas-cert -spec {spec}"
     },
     {

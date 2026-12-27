@@ -11,14 +11,33 @@ import (
 )
 
 func decodeSpec(r io.Reader) (Spec, error) {
-	dec := json.NewDecoder(io.LimitReader(r, 8<<20))
+	limited := &io.LimitedReader{R: r, N: 8 << 20}
+	dec := json.NewDecoder(limited)
 	dec.DisallowUnknownFields()
-	var s Spec
-	if err := dec.Decode(&s); err != nil {
+	var wire struct {
+		Spec
+		RawPrimal json.RawMessage `json:"primal"`
+	}
+	if err := dec.Decode(&wire); err != nil {
 		return Spec{}, fmt.Errorf("invalid JSON spec: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return Spec{}, errors.New("trailing data after JSON spec")
+	}
+	if limited.N == 0 && (wire.Mode == "optimal" || wire.Mode == "tdi") {
+		var extra [1]byte
+		if _, err := io.ReadFull(r, extra[:]); err != io.EOF {
+			return Spec{}, errors.New("JSON spec exceeds 8 MiB or input did not end")
+		}
+	}
+	s := wire.Spec
+	if wire.RawPrimal != nil {
+		if s.Mode != "optimal" && s.Mode != "tdi" {
+			return Spec{}, errors.New("invalid JSON spec: unknown field primal")
+		}
+		if err := json.Unmarshal(wire.RawPrimal, &s.Primal); err != nil {
+			return Spec{}, fmt.Errorf("invalid primal: %w", err)
+		}
 	}
 	return s, nil
 }
@@ -40,6 +59,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("farkas-cert", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	integral := fs.Bool("integral-dual", false, "Require integral final optimal multipliers.")
+	reduce := fs.Bool("caratheodory", false, "Reduce optimal dual support over the rationals.")
 	specPath := fs.String("spec", "", "Path to strict JSON certificate spec, or '-' for stdin (required).")
 	format := fs.String("format", "json", "Output format: json or markdown.")
 	emitPath := fs.String("emit", "", "Optional no-clobber path for standalone Lean 4 proof.")
@@ -79,7 +100,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	vc, err := Verify(spec)
+	vc, err := verify(spec, *integral, *reduce)
 	if err != nil {
 		fmt.Fprintf(stderr, "certificate rejected: %v\n", err)
 		return 1
@@ -88,6 +109,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	res := vc.Result
 	if *emitPath != "" {
 		leanSrc := []byte(vc.EmitLean())
+		if len(leanSrc) == 0 {
+			fmt.Fprintln(stderr, "Lean emission rejected by size or syntax checks")
+			return 2
+		}
 		if err := writeNoClobber(*emitPath, leanSrc); err != nil {
 			fmt.Fprintf(stderr, "emit Lean failed: %v\n", err)
 			return 2
@@ -114,6 +139,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(&sb, " (sense=`%s`, bound=`%s`)", res.Sense, res.TargetBound)
 		}
 		sb.WriteByte('\n')
+		if res.ReductionReverted {
+			sb.WriteString("- Reduction reverted to preserve integrality\n")
+		}
 		if res.EmittedPath != "" {
 			fmt.Fprintf(&sb, "- Emitted Lean: `%s` (`%d` bytes)\n", res.EmittedPath, res.EmittedBytes)
 		}

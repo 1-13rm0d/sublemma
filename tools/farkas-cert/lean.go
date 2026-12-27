@@ -33,10 +33,14 @@ func leanLinComb(coeffs []*big.Rat) string {
 	return strings.Join(parts, " + ")
 }
 
-// EmitLean renders a standalone pure-Mathlib Lean 4 proof verifying the certificate.
+// EmitLean renders an Init optimality proof or a Mathlib Farkas proof.
+// An empty result signals rejection by the optimality emitter.
 // It uses only standard axioms ([propext, Classical.choice, Quot.sound]), zero sorry,
 // and zero native_decide.
 func (vc *VerifiedCert) EmitLean() string {
+	if vc.Primal != nil {
+		return vc.optimalLean()
+	}
 	var b strings.Builder
 	b.WriteString("import Mathlib\n\n")
 	fmt.Fprintf(&b, "namespace %s\n\n", vc.Spec.Namespace)

@@ -200,6 +200,17 @@
       "invoke_template": "go run ./finite-enum -spec {spec}"
     },
     {
+      "name": "fourier-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "combinatorics",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["fourier", "walsh hadamard", "parseval", "convolution", "cyclotomic", "cap set"],
+      "lean_constants": ["IsCapSetF3_2", "fourier_parseval_certificate"],
+      "invoke_template": "go run ./fourier-cert -spec {spec}"
+    },
+    {
       "name": "gf2-rabin-cert",
       "lang": "go",
       "role": "certifier",
@@ -253,6 +264,17 @@
       "keywords": ["minimum cut", "max flow", "Gomory-Hu", "cut tree", "multigraph"],
       "lean_constants": ["IsMinCut", "minCutValue", "gomory_hu_sound", "cut_submodular_posimodular"],
       "invoke_template": "go run ./mincut-gh-cert -spec {spec}"
+    },
+    {
+      "name": "ncsos-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "noncommutative_algebra",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["ncsos", "noncommutative sos", "npa hierarchy", "quantum", "operator inequality", "hermitian squares"],
+      "lean_constants": ["StarAlg", "PosState", "free_algebra_identity"],
+      "invoke_template": "go run ./ncsos-cert -spec {spec}"
     },
     {
       "name": "orbit-cert",

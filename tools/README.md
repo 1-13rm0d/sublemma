@@ -20,11 +20,13 @@
 | [exact-algebra](exact-algebra/) | Go | Exact rational/integer determinant, rank/kernel witness, matrix identity, polynomial identity, and scalar comparison certifier with Mathlib Lean 4 emission. |
 | [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP bounds (Mathlib), plus primal-dual optimality and integral dual witnesses with optional conic support reduction (bare Init). |
 | [finite-enum](finite-enum/) | Go | Bounded exact finite-domain quantifier enumeration, witness/counterexample search, block-design incidence verification, and Lean 4 Core `decide +kernel` emission. |
+| [fourier-cert](fourier-cert/) | Go | Exact cyclotomic (`Q[zeta_m]`) finite abelian group Fourier/Walsh-Hadamard Parseval, convolution, coset restriction, and `F_3^n` cap-set certifier with bare-`Init` Lean 4 emission. |
 | [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
 | [interval-horner-cert](interval-horner-cert/) | Go | Exact dyadic interval and adaptive integer Horner branch-and-bound certifier with chunked bare-`Init` Lean 4 `decide +kernel` emission. |
 | [ldlt-sos-cert](ldlt-sos-cert/) | Go | Exact rational quadratic and Schur split nonnegativity certifier with rational counterexamples and bare-`Init` Lean checks of weighted squares. |
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |
 | [mincut-gh-cert](mincut-gh-cert/) | Go | Verify exact rational flows, minimum cuts and terminal Gomory–Hu trees with bare-`Init` Lean proofs. |
+| [ncsos-cert](ncsos-cert/) | Go | Exact rational noncommutative sum-of-squares (NC-SOS / NPA hierarchy) dual certifier with bare-`Init` Lean 4 emission. |
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [pell-cert](pell-cert/) | Go | Størmer–Lehmer gap-1 `S`-smooth pair completeness certifier via exact Pell fundamental units and bare-`Init` Lean 4 proof emission. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |

@@ -9,6 +9,10 @@ Import the whole library with `import Sublemma`, or choose one module.
   `flat_baseChange_isFiniteLength_tensor_iff`, `annihilator_baseChange` and
   `supportDim_le_of_flat_local` in `Sublemma.Algebra`. The finite-length result
   assumes a flat local map whose extended maximal ideal is the maximal ideal.
+- `import Sublemma.Algebra.QuadraticSOS` provides `mvPoly_quad_nonneg_of_ldlt`,
+  `mvPoly_schur_split_univariate_quad` and `mvPoly_schur_nonneg_of_ldlt` in
+  `Sublemma.Algebra.QuadraticSOS` for certifying weighted sums of squares
+  and splitting off a univariate remainder by completing the square.
 - `import Sublemma.Analysis.IntegerHorner` provides `floorDiv`, `ceilDiv`,
   `hornerLo`, `hornerHi`, `hornerLo_sound`, `hornerHi_sound`, `gridPoint`,
   and `guarded_test_eq_of_eval_eq` in `Sublemma.Analysis.IntegerHorner` for

@@ -34,6 +34,7 @@ type batchQueryInput struct {
 	ID                string   `json:"id,omitempty"`
 	Query             string   `json:"query"`
 	Toolchain         string   `json:"toolchain,omitempty"`
+	TokenBudget       *int     `json:"token_budget,omitempty"`
 	TopK              int      `json:"top_k,omitempty"`
 	ExcludeProblemIDs []string `json:"exclude_problem_ids,omitempty"`
 	ExcludeSHA256s    []string `json:"exclude_sha256s,omitempty"`
@@ -80,6 +81,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	queriesPath := fs.String("queries", "", "batch JSONL queries file path (or - for stdin)")
 	scanMode := fs.String("scan-mode", "bmw", "search traversal: bmw or linear")
 	topK := fs.Int("top-k", 10, "maximum number of ranked results per query")
+	tokenBudget := fs.Int("token-budget", 0, "pack the top-k hits within this estimated token budget (0 disables packing)")
 	excludeNames := fs.String("exclude-name", "main,solution", "comma-separated declaration names to exclude")
 	excludeProblemIDs := fs.String("exclude-problem-id", "", "comma-separated problem_id values to exclude from results")
 	excludeSHA256s := fs.String("exclude-sha256", "", "comma-separated source_sha256 values to exclude from results")
@@ -96,6 +98,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	if *scanMode != "linear" && *scanMode != "bmw" {
 		return fmt.Errorf("invalid --scan-mode %q (expected bmw or linear)", *scanMode)
+	}
+	if *tokenBudget < 0 {
+		return errors.New("--token-budget must be non-negative")
 	}
 	if *topK <= 0 {
 		return errors.New("--top-k must be positive")
@@ -196,6 +201,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			Query:                       *queryStr,
 			Toolchain:                   canonicalTC,
 			TopK:                        *topK,
+			TokenBudget:                 *tokenBudget,
 			SublemmaBoost:               *sublemmaBoost,
 			AllowCrossToolchainSublemma: *allowCrossSublemma,
 			ExcludeProblemIDs:           baseExclProblems,
@@ -256,6 +262,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 				}
 				k = bq.TopK
 			}
+			budget := *tokenBudget
+			if bq.TokenBudget != nil {
+				budget = *bq.TokenBudget
+			}
 			exclP := mergeSets(baseExclProblems, bq.ExcludeProblemIDs)
 			exclS := mergeSets(baseExclSHAs, bq.ExcludeSHA256s)
 			t0 := time.Now()
@@ -265,6 +275,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 				Query:                       bq.Query,
 				Toolchain:                   tc,
 				TopK:                        k,
+				TokenBudget:                 budget,
 				SublemmaBoost:               *sublemmaBoost,
 				AllowCrossToolchainSublemma: *allowCrossSublemma,
 				ExcludeProblemIDs:           exclP,
@@ -351,7 +362,7 @@ func decodeBatchQuery(line []byte) (batchQueryInput, error) {
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return bq, errors.New("expected JSON object")
 	}
-	fields := make(map[string]any, 6)
+	fields := make(map[string]any, 7)
 	v := reflect.ValueOf(&bq).Elem()
 	t := v.Type()
 	for i := 0; i < v.NumField(); i++ {
@@ -395,6 +406,9 @@ func decodeBatchQuery(line []byte) (batchQueryInput, error) {
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return bq, errors.New("trailing data after JSON object")
+	}
+	if bq.TokenBudget != nil && *bq.TokenBudget < 0 {
+		return bq, errors.New("token_budget must be non-negative")
 	}
 	return bq, nil
 }

@@ -38,6 +38,42 @@ go run ./premise-search \
   --format jsonl
 ```
 
+## Packing premises under a token budget
+
+Add `--top-k 100 --token-budget 512` to pack up to 512 estimated tokens
+from the first 100 eligible hits. BMW and linear search both finish their
+usual ranking first. The pool contains exactly the hits that the unbudgeted
+query would return (at most `--top-k`, default 10). Increase `--top-k` to
+consider more alternatives. Packing never refills from below the cutoff.
+Results keep their retrieval scores and receive consecutive ranks in selection order.
+
+Omitting the budget or setting it to zero keeps the original ranking.
+Batch JSONL rows inherit the CLI budget unless they specify `token_budget`,
+including an explicit zero to disable packing. For example,
+`{"query":"Nat.Prime Nat.Coprime","top_k":50,"token_budget":256}`.
+Budgets must be nonnegative integers.
+
+Each hit costs `(len(decl_name + " : " + type_signature) + 3) / 4` using
+UTF-8 byte lengths and integer division. The separator ensures a cost of
+at least one. The limit applies to this estimate, excluding output formatting
+and metadata. Model tokenizers may count differently.
+
+Each distinct query term and each distinct Lean query constant is a separate
+feature. Its posting list determines which hits cover it, including explicit
+`constants_used` for constants. With N indexed documents and df matching
+documents, a feature contributes `1 + floor(log2(N / df))` once across the
+whole selection. Features with no postings contribute nothing.
+
+Continuing modified density-greedy uses a lazy CELF heap to select the
+largest uncovered weight per unit cost. It compares densities exactly with
+128-bit integer cross-products, breaking ties by earlier retrieval rank
+(whose final tie-break is smaller docID). It skips hits that no longer fit
+and continues until no feasible hit adds coverage. The best feasible
+singleton (earliest rank on ties) replaces the greedy sequence only for
+strictly higher coverage. If nothing fits or adds coverage, results are empty.
+CELF reproduces full-scan greedy exactly. The modified algorithm guarantees
+at least `1 − 1/√e` of optimal weighted coverage within this pool and budget.
+
 ## Extracting Pinned Mathlib4 `.olean` Sidecars (`#40`)
 
 `scripts/export_mathlib.lean.txt` is a standalone dual-toolchain (`v4.33.1` / `v4.35.0-rc2`) native Lean 4 metaprogram template (stored with a `.txt` suffix so repository `*.lean` Palomar proof-hygiene checks remain strict for proof/lemma files). It imports a pinned `Mathlib` `.olean` cache via `Lean.importModules`, skips internal/compiler-generated declarations (`Name.isInternal`, `recOn`, `casesOn`, `noConfusion`, `below`, `eq_<n>`, `match_<n>`, `proof_<n>`), filters to `Mathlib`/`Init`/`Std`/`Batteries`, and emits uncompressed `schema_version: 1` JSONL directly consumable by `premise-search --catalog`:

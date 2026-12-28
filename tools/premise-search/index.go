@@ -458,6 +458,7 @@ type SearchQuery struct {
 	Query                       string
 	Toolchain                   string
 	TopK                        int
+	TokenBudget                 int
 	SublemmaBoost               float64
 	BM25Weight                  float64
 	JaccardWeight               float64
@@ -505,6 +506,9 @@ func originPriority(origin string) int {
 // Search executes hybrid BM25 + IDF-weighted Jaccard retrieval over the index
 // with mandatory toolchain filtering and deterministic tie-breaking.
 func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
+	if req.TokenBudget < 0 {
+		return nil, fmt.Errorf("token budget must be non-negative")
+	}
 	if req.ScanMode != "" && req.ScanMode != "linear" && req.ScanMode != "bmw" {
 		return nil, fmt.Errorf("invalid scan mode %q", req.ScanMode)
 	}
@@ -592,6 +596,9 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 		}
 	}
 
+	if req.TokenBudget > 0 {
+		hits = idx.packHits(hits, sortedQTerms, qConsts, req.TokenBudget)
+	}
 	return hits, nil
 }
 

@@ -343,6 +343,17 @@
       "invoke_template": "go run ./prime-bound-cert -spec {spec}"
     },
     {
+      "name": "proof-bench",
+      "lang": "go",
+      "role": "screen",
+      "domain": "proof_evaluation",
+      "verify_mode": "none",
+      "input_format": "jsonl",
+      "keywords": ["benchmark", "contamination", "certified proofs", "energy"],
+      "lean_constants": [],
+      "invoke_template": "go run ./proof-bench check-leak -targets {targets} -exclude-jsonl {exclusions} -json"
+    },
+    {
       "name": "rect-cover-screen",
       "lang": "go",
       "role": "screen",

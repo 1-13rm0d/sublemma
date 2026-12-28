@@ -181,6 +181,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	force := fs.Bool("force", false, "replace regular output files")
 	top := fs.Int("top", 10, "limit per section")
 	threshold := fs.Float64("min-sim", .45, "minimum similarity (0,1]")
+	scan := fs.String("scan-mode", string(scanModeAuto), "candidate search (auto, lsh or exact)")
 	summary := fs.Bool("summary", false, "write JSON counts to stderr")
 	var scanOpts ScanOptions
 	fs.Func("exclude-name", "comma-separated short names to exclude (default main,solution, empty disables)", func(csv string) error {
@@ -190,6 +191,11 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	})
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	switch scanMode(*scan) {
+	case scanModeAuto, scanModeExact, scanModeLSH:
+	default:
+		return fmt.Errorf("invalid --scan-mode %q (expected auto, lsh or exact)", *scan)
 	}
 	emptyOutput := false
 	fs.Visit(func(f *flag.Flag) {
@@ -226,7 +232,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	if err != nil {
 		return err
 	}
-	report, err := rank(rows, n, *top, *threshold)
+	report, err := rankWithMode(rows, n, *top, *threshold, scanMode(*scan))
 	if err != nil {
 		return err
 	}

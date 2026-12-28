@@ -23,10 +23,17 @@ go run ./consolidate-scan --in catalog.jsonl --out-md shortlist.md --out-json sh
 | `--top` | Positive maximum per section, default 10. |
 | `--exclude-name <csv>` | Replaces the default `main,solution` list. Use `--exclude-name ""` to disable name filtering. Surrounding whitespace is trimmed and duplicates are ignored. Empty items, dots and internal whitespace are errors. |
 | `--min-sim` | Finite threshold in (0, 1], default 0.45. |
+| `--scan-mode` | `auto` (default) scans all pairs below 256 eligible rows and uses `lsh` from 256 onward. Use `exact` for all pairs at any size or `lsh` to request indexing at any size. |
 | `--format` | Stdout format, `markdown` (default) or `json`. |
 | `--out-md`, `--out-json` | Write one or both formats to files, suppressing stdout. Use existing directories and no parent traversal. |
 | `--force` | Allow replacement of regular single-link files. Default is no-clobber. |
 | `--summary` | Emit compact JSON counts for total, eligible and excluded entries to stderr. |
+
+LSH uses deterministic MinHash bands for tokens and constants, plus exact
+name and normalized signature lookups. Every candidate must pass the same
+exact similarity threshold. LSH can miss matches and change later greedy
+clusters. Both indexed modes fall back to exact scanning when the threshold
+is too low for the bounded band search (including all values below 0.25).
 
 Limits are 256 MiB total, 32 MiB per line and 500,000 rows. Each line must
 contain one object with version 1, a nonblank declaration name and a known

@@ -28,8 +28,15 @@ Both commands accept an optional `-blocklist`. Omit the flag for an ungated
 run. Repeat `-modules` and `-files` or separate values with commas. A file's
 module is its basename without `.lean`, except under the selected Mathlib
 root where its relative path determines the dotted name. Conflicting files
-with the same module are rejected. The driver runs sequentially and holds
-the batch in memory for global sorting. The timeout defaults to 180 seconds
+with the same module are rejected.
+
+Use `-jobs N` to run up to N modules concurrently (default `1`, range `1..64`).
+For identical inputs, JSONL bytes, report module order, retained counts and
+hashes match `-jobs 1`. Timing, throughput and memory measurements can vary.
+The first module error cancels sibling processes. The driver waits for them
+to exit and returns that error without publishing `-out` or `-report`.
+The driver holds the batch in memory for global sorting. More concurrent
+Lean processes can increase memory use. The timeout defaults to 180 seconds
 per Lean process. Set `-lean-bin` and `-mine-lean` to override `lean` and
 `tactic-mine/Mine.lean`. Paths are relative to the caller.
 

@@ -105,7 +105,8 @@ func TestBlocks(t *testing.T) {
 	}
 }
 
-func TestLean(t *testing.T) {
+func leanBinary(t *testing.T) string {
+	t.Helper()
 	lean := os.Getenv("SUBLEMMA_LEAN_BIN")
 	if lean == "" {
 		lean = "lean"
@@ -117,6 +118,11 @@ func TestLean(t *testing.T) {
 		}
 		t.Skip("Lean 4.35.0-rc2 unavailable")
 	}
+	return lean
+}
+
+func TestLean(t *testing.T) {
+	lean := leanBinary(t)
 	src := fixture(t, "Smoke.lean", "theorem demo (n : Nat) : n + 0 = n := by exact Nat.add_zero n\n")
 	out, reportPath := src+".jsonl", src+".json"
 	args := []string{"extract", "-lean-bin", lean, "-files", src, "-out", out, "-report", reportPath}
@@ -173,5 +179,107 @@ func TestSourceNames(t *testing.T) {
 func TestPeakRSSBeforeStart(t *testing.T) {
 	if got := peakRSS(&exec.Cmd{}); got != 0 {
 		t.Errorf("peak RSS before start = %d, want 0", got)
+	}
+}
+
+func TestJobsParity(t *testing.T) {
+	lean := leanBinary(t)
+	files := []string{
+		fixture(t, "Z.lean", "theorem duplicate : True := by trivial\n"),
+		fixture(t, "B.lean", "theorem second (n : Nat) : n = n := by rfl\n"),
+		fixture(t, "A.lean", "theorem first : True := by trivial\n"),
+	}
+	type summary struct {
+		module, hash string
+		count        int
+	}
+	extract := func(jobs string) ([]byte, []summary) {
+		t.Helper()
+		out := files[0] + jobs + ".jsonl"
+		if err := run([]string{"extract", "-lean-bin", lean, "-files", strings.Join(files, ","), "-jobs", jobs, "-out", out, "-report", out + ".json"}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(out + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep report
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			t.Fatal(err)
+		}
+		var modules []summary
+		for _, m := range rep.Modules {
+			modules = append(modules, summary{m.Module, m.Hash, m.Count})
+		}
+		if len(modules) != 3 || modules[0].module != "A" || modules[1].module != "B" ||
+			modules[0].count == 0 || modules[1].count == 0 || modules[2] != (summary{"Z", digest(nil), 0}) ||
+			rep.Total.Count != bytes.Count(data, []byte("\n")) || rep.Total.Hash != digest(data) {
+			t.Fatalf("jobs %s: %s", jobs, raw)
+		}
+		return data, modules
+	}
+	want, serial := extract("1")
+	got, parallel := extract("4")
+	if !bytes.Equal(got, want) || !slices.Equal(parallel, serial) {
+		t.Fatalf("serial %v\n%sparallel %v\n%s", serial, want, parallel, got)
+	}
+}
+
+func TestInvalidJobs(t *testing.T) {
+	for _, jobs := range []string{"0", "-1", "65", "999"} {
+		err := run([]string{"extract", "-jobs", jobs})
+		if err == nil || !strings.Contains(err.Error(), "-jobs must be between 1 and 64") {
+			t.Errorf("-jobs %s: %v", jobs, err)
+		}
+	}
+}
+
+func TestJobsCancel(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	// The last module emits a blocked raw row only once all siblings are running.
+	lean := fixture(t, "lean", `#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ "$4" != Z ]; then
+	echo $$ > "$4.pid"
+	exec sleep 30
+fi
+for mod in A B C; do
+	while [ ! -s "$mod.pid" ]; do sleep 0.01; done
+done
+echo '{"module":"Z","decl_name":"bad","tactic":"trivial","goals_before":["True"],"goals_after":[],"constants_used":[],"line":1,"col":0}'
+`)
+	if err := os.Chmod(lean, 0700); err != nil {
+		t.Fatal(err)
+	}
+	block := fixture(t, "block.json", `[{"problem_id":"bad","family":"Hold","module_prefix":"Other"}]`)
+	var files []string
+	for _, mod := range []string{"A", "B", "C", "Z"} {
+		files = append(files, fixture(t, mod+".lean", ""))
+	}
+	out := lean + ".jsonl"
+	err := run([]string{"extract", "-lean-bin", lean, "-files", strings.Join(files, ","), "-jobs", "4", "-timeout", "5s", "-blocklist", block, "-out", out, "-report", out + ".json"})
+	if err == nil || !strings.Contains(err.Error(), "Z: line 1: blocked") {
+		t.Fatalf("expected original contamination error, got %v", err)
+	}
+	for _, path := range []string{out, out + ".json"} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("%s should be absent: %v", path, err)
+		}
+	}
+	for _, mod := range []string{"A", "B", "C"} {
+		pid, err := os.ReadFile(filepath.Join(filepath.Dir(lean), mod+".pid"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exec.Command("sh", "-c", `kill -0 "$1"`, "check", strings.TrimSpace(string(pid))).Run() == nil {
+			t.Errorf("%s still running", mod)
+		}
 	}
 }

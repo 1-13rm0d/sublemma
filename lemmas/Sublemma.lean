@@ -12,12 +12,15 @@ public import Sublemma.Combinatorics.GraphCounting
 public import Sublemma.Combinatorics.GraphDecomposition
 public import Sublemma.Combinatorics.OrientedGraph
 public import Sublemma.Combinatorics.Peeling
+public import Sublemma.Data.BitmaskSieve
 public import Sublemma.Data.IntervalBoxSplit
 public import Sublemma.Data.PopCount
 public import Sublemma.Data.SparseGridWindow
 public import Sublemma.NumberTheory.Arithmetic
+public import Sublemma.NumberTheory.ChebyshevTheta
 public import Sublemma.NumberTheory.CoveringSystems
 public import Sublemma.NumberTheory.OddPerfectSignedRepunit
 public import Sublemma.NumberTheory.SmoothNumbers
+public import Sublemma.NumberTheory.TrialDivision
 
 @[expose] public section

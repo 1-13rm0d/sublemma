@@ -96,6 +96,9 @@ func capped(p problem) rat {
 }
 
 func policy(arms []arm, outside rat) (rat, error) {
+	if len(arms) > 256 {
+		return rat{}, errors.New("simulation too large")
+	}
 	limit := make([]rat, len(arms)+1)
 	limit[len(arms)] = outside
 	states := 1
@@ -104,7 +107,7 @@ func policy(arms []arm, outside rat) (rat, error) {
 		if arms[i].z.cmp(limit[i]) > 0 {
 			limit[i] = arms[i].z
 		}
-		if states > 100000/len(arms[i].Outcomes) || len(arms) > 256 {
+		if states > 100000/len(arms[i].Outcomes) {
 			return rat{}, errors.New("simulation too large")
 		}
 		states *= len(arms[i].Outcomes)

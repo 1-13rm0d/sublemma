@@ -78,6 +78,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	toolchain := fs.String("toolchain", defaultToolchain, "target Lean toolchain (canonical leanprover/lean4:<tag> or vX.Y.Z)")
 	queryStr := fs.String("query", "", "single Lean statement/keyword query")
 	queriesPath := fs.String("queries", "", "batch JSONL queries file path (or - for stdin)")
+	scanMode := fs.String("scan-mode", "bmw", "search traversal: bmw or linear")
 	topK := fs.Int("top-k", 10, "maximum number of ranked results per query")
 	excludeNames := fs.String("exclude-name", "main,solution", "comma-separated declaration names to exclude")
 	excludeProblemIDs := fs.String("exclude-problem-id", "", "comma-separated problem_id values to exclude from results")
@@ -92,6 +93,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New("premise-search accepts no positional arguments")
+	}
+	if *scanMode != "linear" && *scanMode != "bmw" {
+		return fmt.Errorf("invalid --scan-mode %q (expected bmw or linear)", *scanMode)
 	}
 	if *topK <= 0 {
 		return errors.New("--top-k must be positive")
@@ -188,6 +192,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if *queryStr != "" {
 		t0 := time.Now()
 		hits, err := idx.Search(SearchQuery{
+			ScanMode:                    *scanMode,
 			Query:                       *queryStr,
 			Toolchain:                   canonicalTC,
 			TopK:                        *topK,
@@ -255,6 +260,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			exclS := mergeSets(baseExclSHAs, bq.ExcludeSHA256s)
 			t0 := time.Now()
 			hits, err := idx.Search(SearchQuery{
+				ScanMode:                    *scanMode,
 				ID:                          bq.ID,
 				Query:                       bq.Query,
 				Toolchain:                   tc,

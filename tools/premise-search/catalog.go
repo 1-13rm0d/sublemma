@@ -31,7 +31,7 @@ const (
 	defaultToolchain     = "leanprover/lean4:v4.35.0-rc2"
 	maxCatalogLineBytes  = 4 << 20   // 4 MiB per JSONL line
 	maxTemplateFileBytes = 2 << 20   // 2 MiB per template .md file
-	maxIndexFileBytes    = 512 << 20 // 512 MiB max prebuilt gob index
+	maxIndexFileBytes    = 768 << 20 // v2 combined Mathlib cache is about 663 MiB
 )
 
 // CatalogEntry matches tools/catalog-export/catalog.go schema_version 1.

@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	indexFormatVersion = 1
+	indexFormatVersion = 2
+	defaultBlockWidth  = 32
 
 	bm25K1 = 1.2
 	bm25B  = 0.75
@@ -50,6 +51,13 @@ type DocRecord struct {
 // Index is a serializable inverted index supporting sub-100ms hybrid BM25 +
 // IDF-weighted Lean constant Jaccard retrieval.
 type Index struct {
+	BlockWidth    uint32
+	DocMeta       []DocMeta
+	OriginMask    []byte
+	TermBlocks    map[string][]BlockMaxPostingList
+	ConstBlocks   map[string][]ConstBlockMaxList
+	TermMaxBM25   map[string]float64
+	ConstMinMass  map[string]float64
 	FormatVersion int
 	Docs          []DocRecord
 	AvgDocLen     float64
@@ -338,6 +346,7 @@ func BuildIndex(entries []CatalogEntry, templates []templateEntry, opts BuildOpt
 		}
 		idx.Docs[i].ConstWeightSum = sum
 	}
+	idx.buildBlocks(defaultBlockWidth)
 	return idx
 }
 
@@ -354,6 +363,9 @@ func SaveIndex(path string, idx *Index, inputPaths []string) error {
 	var buf bytes.Buffer
 	if err := gob.NewEncoder(&buf).Encode(idx); err != nil {
 		return fmt.Errorf("encode index: %w", err)
+	}
+	if buf.Len() > maxIndexFileBytes {
+		return fmt.Errorf("encoded index exceeds %d bytes", maxIndexFileBytes)
 	}
 	if err := safefile.WriteAtomic(path, buf.Bytes(), 0o644); err != nil {
 		return fmt.Errorf("write index %q: %w", path, err)
@@ -409,7 +421,10 @@ func validateIndex(idx *Index) error {
 		if !isFiniteNonNeg(idx.TermIDF[term]) {
 			return fmt.Errorf("term %q has invalid IDF %v", term, idx.TermIDF[term])
 		}
-		for _, p := range plist {
+		for i, p := range plist {
+			if i > 0 && p.DocID <= plist[i-1].DocID {
+				return fmt.Errorf("unordered term %q", term)
+			}
 			if p.DocID >= nDocs {
 				return fmt.Errorf("term %q posting DocID %d out of range (%d docs)", term, p.DocID, nDocs)
 			}
@@ -424,17 +439,21 @@ func validateIndex(idx *Index) error {
 		if !isFiniteNonNeg(idx.ConstIDF[c]) {
 			return fmt.Errorf("constant %q has invalid IDF %v", c, idx.ConstIDF[c])
 		}
-		for _, docID := range plist {
+		for i, docID := range plist {
+			if i > 0 && docID <= plist[i-1] {
+				return fmt.Errorf("unordered constant %q", c)
+			}
 			if docID >= nDocs {
 				return fmt.Errorf("constant %q posting DocID %d out of range (%d docs)", c, docID, nDocs)
 			}
 		}
 	}
-	return nil
+	return idx.validateBlocks()
 }
 
 // SearchQuery configures one premise/template search request.
 type SearchQuery struct {
+	ScanMode                    string
 	ID                          string
 	Query                       string
 	Toolchain                   string
@@ -486,6 +505,9 @@ func originPriority(origin string) int {
 // Search executes hybrid BM25 + IDF-weighted Jaccard retrieval over the index
 // with mandatory toolchain filtering and deterministic tie-breaking.
 func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
+	if req.ScanMode != "" && req.ScanMode != "linear" && req.ScanMode != "bmw" {
+		return nil, fmt.Errorf("invalid scan mode %q", req.ScanMode)
+	}
 	if idx == nil || len(idx.Docs) == 0 {
 		return []SearchHit{}, nil
 	}
@@ -530,122 +552,17 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 	}
 	sort.Strings(sortedQTerms)
 
-	// Accumulate BM25 scores and IDF-weighted Jaccard intersections using
-	// pooled flat arrays (zero per-query map hashing) in sorted term order
-	// for deterministic IEEE-754 sums.
-	sc := idx.acquireScratch(len(idx.Docs))
-
-	bm25Scores := sc.bm25
-	constInter := sc.inter
-	seen := sc.seen
-	gen := sc.gen
-	touched := sc.touched
-
-	avgDL := idx.AvgDocLen
-	if avgDL <= 0 {
-		avgDL = 1.0
-	}
-	invAvgDL := bm25B / avgDL
-	baseK1 := bm25K1 * (1.0 - bm25B)
-	for _, term := range sortedQTerms {
-		plist := idx.Postings[term]
-		if len(plist) == 0 {
-			continue
-		}
-		idf := idx.TermIDF[term]
-		idfScale := idf * (bm25K1 + 1.0)
-		for _, p := range plist {
-			docID := p.DocID
-			if seen[docID] != gen {
-				seen[docID] = gen
-				touched = append(touched, docID)
-			}
-			tf := float64(p.TF)
-			bm25Scores[docID] += idfScale * tf / (tf + baseK1 + bm25K1*float64(idx.Docs[docID].DocLen)*invAvgDL)
-		}
-	}
-
-	var queryConstWeightSum float64
+	req.TopK, req.Toolchain, req.BM25Weight, req.JaccardWeight, req.SublemmaBoost = topK, canonicalTC, bm25W, jaccardW, subBoost
+	r := ranking{idx: idx, SearchQuery: req, heap: make([]scoredDoc, 0, min(topK, len(idx.Docs), 1024))}
 	for _, c := range qConsts {
-		w, ok := idx.ConstIDF[c]
-		if !ok {
-			continue
-		}
-		queryConstWeightSum += w
-		for _, docID := range idx.ConstPostings[c] {
-			if seen[docID] != gen {
-				seen[docID] = gen
-				touched = append(touched, docID)
-			}
-			constInter[docID] += w
-		}
+		r.mass += idx.ConstIDF[c]
 	}
-	sc.touched = touched
-
-	// Filter candidates and compute max BM25 among eligible candidates for normalization.
-	var maxBM25 float64
-	eligible := sc.eligible[:0]
-	for _, docID := range touched {
-		doc := &idx.Docs[docID]
-		if doc.ProblemID != "" && req.ExcludeProblemIDs[doc.ProblemID] {
-			continue
-		}
-		if doc.SourceSHA256 != "" && req.ExcludeSHA256s[doc.SourceSHA256] {
-			continue
-		}
-		if !passesToolchainFilter(doc, canonicalTC, req.AllowCrossToolchainSublemma) {
-			continue
-		}
-		eligible = append(eligible, docID)
-		if s := bm25Scores[docID]; s > maxBM25 {
-			maxBM25 = s
-		}
+	if req.ScanMode == "linear" || !idx.hasBlocks() {
+		r.linear(sortedQTerms, qConsts)
+	} else {
+		r.bmw(sortedQTerms, qConsts)
 	}
-	sc.eligible = eligible
-
-	// Maintain bounded top-K min-heap of scoredDoc (avoids allocating/sorting all hits).
-	heapCap := topK
-	if len(eligible) < heapCap {
-		heapCap = len(eligible)
-	}
-	topHeap := make([]scoredDoc, 0, heapCap)
-	for _, docID := range eligible {
-		doc := &idx.Docs[docID]
-		rawBM25 := bm25Scores[docID]
-		var normBM25 float64
-		if rawBM25 > 0 && maxBM25 > 0 {
-			normBM25 = rawBM25 / maxBM25
-		}
-		var jaccard float64
-		if inter := constInter[docID]; inter > 0 {
-			union := queryConstWeightSum + doc.ConstWeightSum - inter
-			if union > 0 {
-				jaccard = inter / union
-			}
-		}
-		boost := 1.0
-		if doc.Origin == originSublemmaLemma {
-			boost = subBoost
-		}
-		combined := (bm25W*normBM25 + jaccardW*jaccard) * boost
-		if combined <= 0 {
-			continue
-		}
-		cand := scoredDoc{
-			docID:   docID,
-			score:   math.Round(combined*1e6) / 1e6,
-			rawBM25: rawBM25,
-			jaccard: jaccard,
-		}
-		if len(topHeap) < topK {
-			topHeap = append(topHeap, cand)
-			siftUpWorst(idx.Docs, topHeap, len(topHeap)-1)
-		} else if scoredDocBetter(idx.Docs, cand, topHeap[0]) {
-			topHeap[0] = cand
-			siftDownWorst(idx.Docs, topHeap, 0)
-		}
-	}
-
+	topHeap := r.heap
 	// Deterministic final order: score desc, origin priority asc, decl_name asc,
 	// module asc, source_path asc, source_sha256 asc, docID asc.
 	sort.Slice(topHeap, func(i, j int) bool {
@@ -674,8 +591,121 @@ func (idx *Index) Search(req SearchQuery) ([]SearchHit, error) {
 			docID:          w.docID,
 		}
 	}
-	idx.releaseScratch(sc)
+
 	return hits, nil
+}
+
+type ranking struct {
+	SearchQuery
+	idx           *Index
+	mass, maxBM25 float64
+	heap          []scoredDoc
+}
+
+func (r *ranking) eligible(id uint32) bool {
+	doc := &r.idx.Docs[id]
+	return (doc.ProblemID == "" || !r.ExcludeProblemIDs[doc.ProblemID]) &&
+		(doc.SourceSHA256 == "" || !r.ExcludeSHA256s[doc.SourceSHA256]) &&
+		passesToolchainFilter(doc, r.Toolchain, r.AllowCrossToolchainSublemma)
+}
+
+func (r *ranking) linear(sortedQTerms, qConsts []string) {
+	idx := r.idx
+	// Accumulate BM25 scores and IDF-weighted Jaccard intersections using
+	// pooled flat arrays (zero per-query map hashing) in sorted term order
+	// for deterministic IEEE-754 sums.
+	sc := idx.acquireScratch(len(idx.Docs))
+
+	bm25Scores := sc.bm25
+	constInter := sc.inter
+	seen := sc.seen
+	gen := sc.gen
+	touched := sc.touched
+
+	avgDL := idx.AvgDocLen
+	if avgDL <= 0 {
+		avgDL = 1.0
+	}
+	invAvgDL := bm25B / avgDL
+	for _, term := range sortedQTerms {
+		plist := idx.Postings[term]
+		if len(plist) == 0 {
+			continue
+		}
+		idf := idx.TermIDF[term]
+		idfScale := idf * (bm25K1 + 1.0)
+		for _, p := range plist {
+			docID := p.DocID
+			if seen[docID] != gen {
+				seen[docID] = gen
+				touched = append(touched, docID)
+			}
+			bm25Scores[docID] += idx.contribution(p, idfScale, invAvgDL)
+		}
+	}
+
+	for _, c := range qConsts {
+		w, ok := idx.ConstIDF[c]
+		if !ok {
+			continue
+		}
+
+		for _, docID := range idx.ConstPostings[c] {
+			if seen[docID] != gen {
+				seen[docID] = gen
+				touched = append(touched, docID)
+			}
+			constInter[docID] += w
+		}
+	}
+	sc.touched = touched
+
+	for _, id := range touched {
+		if r.eligible(id) {
+			sc.eligible = append(sc.eligible, id)
+			r.maxBM25 = max(r.maxBM25, bm25Scores[id])
+		}
+	}
+	for _, id := range sc.eligible {
+		r.offer(id, bm25Scores[id], constInter[id])
+	}
+	idx.releaseScratch(sc)
+}
+
+func (r *ranking) offer(docID uint32, rawBM25, inter float64) {
+	doc := &r.idx.Docs[docID]
+	var normBM25 float64
+	if rawBM25 > 0 && r.maxBM25 > 0 {
+		normBM25 = rawBM25 / r.maxBM25
+	}
+	var jaccard float64
+	if inter > 0 {
+		union := r.mass + doc.ConstWeightSum - inter
+		if union > 0 {
+			jaccard = inter / union
+		}
+	}
+	boost := 1.0
+	if doc.Origin == originSublemmaLemma {
+		boost = r.SublemmaBoost
+	}
+	combined := (r.BM25Weight*normBM25 + r.JaccardWeight*jaccard) * boost
+	if combined <= 0 {
+		return
+	}
+	cand := scoredDoc{
+		docID:   docID,
+		score:   math.Round(combined*1e6) / 1e6,
+		rawBM25: rawBM25,
+		jaccard: jaccard,
+	}
+	if len(r.heap) < r.TopK {
+		r.heap = append(r.heap, cand)
+		siftUpWorst(r.idx.Docs, r.heap, len(r.heap)-1)
+	} else if scoredDocBetter(r.idx.Docs, cand, r.heap[0]) {
+		r.heap[0] = cand
+		siftDownWorst(r.idx.Docs, r.heap, 0)
+	}
 }
 
 func passesToolchainFilter(doc *DocRecord, targetTC string, allowCrossSublemma bool) bool {

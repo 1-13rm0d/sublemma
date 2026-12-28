@@ -1,0 +1,474 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func put(t *testing.T, path, s string) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func wantExit(t *testing.T, want int, args ...string) {
+	t.Helper()
+	if got := cli(args); got != want {
+		t.Fatalf("%v: exit %d want %d", args, got, want)
+	}
+}
+
+const candidate = `{"task_id":"a","statement":"theorem foo : True","family":"alpha","module_prefix":"A"}`
+const negative = `{"problem_id":"b","goal_statement":"False","failed_code":"import B\ntheorem beta : False := by sorry","repaired_code":"import B"}`
+
+func TestOverlap(t *testing.T) {
+	dir := t.TempDir()
+	a := put(t, dir+"/a", candidate)
+	b := dir + "/b"
+	for _, tc := range []struct{ axis, from, to string }{
+		{"task_id", `"b"`, `"a"`},
+		{"statement_sha256", `"False"`, `"theorem /- a /- nested -/ -/ foo -- line\n :   True"`},
+		{"family", "beta", "alpha"},
+		{"module_prefix", "import B", "import A"},
+		{"", "beta", "gamma"},
+	} {
+		put(t, b, "["+strings.ReplaceAll(negative, tc.from, tc.to)+"]")
+		ts, err := collect([]string{a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := collect([]string{b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hits := compare(ts, other)
+		want := 0
+		if tc.axis != "" {
+			want = 1
+			if len(hits) != 1 || hits[0].Axis != tc.axis {
+				t.Fatalf("%s: %v", tc.axis, hits)
+			}
+		}
+		wantExit(t, want, "check-leak", "-targets", a, "-exclude-jsonl", b, "-json")
+		wantExit(t, want, "seal", "-allow-small", "-candidates", a, "-exclude-jsonl", b, "-out-manifest", dir+"/m")
+	}
+	put(t, b, negative)
+	wantExit(t, 1, "seal", "-allow-small", "-candidates", a+","+a, "-exclude-jsonl", b, "-out-manifest", dir+"/m")
+	wantExit(t, 2, "seal", "-candidates", a, "-exclude-jsonl", b, "-out-manifest", dir+"/m")
+	wantExit(t, 2, "check-leak", "-targets", a, "-exclude-jsonl", put(t, b, `{"problem_id":"b"}`))
+	wantExit(t, 2, "check-leak", "-targets", a)
+}
+
+func fixture(t *testing.T, n int) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = fmt.Sprintf(`{"problem_id":"t%03d","statement":"theorem f%d : True","module_prefix":"M%d","stratum":"s%d"}`, i, i, i, i%3)
+	}
+	path := dir + "/manifest"
+	for i := 0; i < 2; i++ {
+		a := put(t, dir+"/input", strings.Join(lines, "\n"))
+		b := put(t, dir+"/exclude", negative)
+		wantExit(t, 0, "seal", "-allow-small", "-candidates", a, "-exclude-jsonl", b, "-out-manifest", path+fmt.Sprint(i), "-out-blocklist", dir+"/block")
+		slices.Reverse(lines)
+	}
+	first, _ := os.ReadFile(path + "0")
+	second, _ := os.ReadFile(path + "1")
+	if string(first) != string(second) {
+		t.Fatal("unstable selection")
+	}
+	return path + "0", dir + "/block"
+}
+
+func TestManifest(t *testing.T) {
+	path, block := fixture(t, 351)
+	m, err := loadManifest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Tasks) != 350 || len(m.Canary) != 24 {
+		t.Fatal("wrong sizes")
+	}
+	counts := map[string]int{}
+	for _, id := range m.Canary {
+		for _, task := range m.Tasks {
+			if id == task.ID {
+				counts[task.Stratum]++
+			}
+		}
+	}
+	if len(counts) != 3 || counts["s0"] != 8 || counts["s1"] != 8 {
+		t.Fatal(counts)
+	}
+	for _, p := range []string{block, path} {
+		wantExit(t, 1, "check-leak", "-targets", put(t, t.TempDir()+"/a", strings.Replace(candidate, "foo", "f0", 1)), "-exclude-jsonl", p)
+	}
+	b, _ := os.ReadFile(path)
+	put(t, path, strings.Replace(string(b), "M0", "altered", 1))
+	if _, err := loadManifest(path); err == nil {
+		t.Fatal("tampered manifest")
+	}
+}
+
+func good() attempt {
+	return attempt{ID: "a", Shot: 1, Tier: "tier1", Toolchain: "lean", Apply: true, Check: true, Cert: true, Clean: true, Axioms: []string{"Quot.sound", "propext", "Classical.choice"}, GPU: 1, CPU: 1, CertEnergy: 1, Hash: digest("a")}
+}
+
+func TestScore(t *testing.T) {
+	a := good()
+	b := a
+	b.ID = "b"
+	b.Cert = false
+	b.Axioms = []string{"sorryAx"}
+	b.Clean = false
+	c := b
+	c.Shot = 2
+	c.Apply = false
+	c.Check = false
+	r, err := summarize([]attempt{a, b, c}, nil)
+	if err != nil || r.Apply != 1 || r.Pass1 != .5 || r.Pass4 != .5 || r.Pass != .5 || r.Axioms != 2 || r.Forbidden != 2 || r.Total != 9 || *r.Wh != 7.5 || *r.Observed != 9 || *r.Efficiency != 1.0/9 || r.Dup != 1.0/3 {
+		t.Fatal(r, err)
+	}
+	r, err = summarize([]attempt{b}, nil)
+	if err != nil || r.Wh != nil || r.Observed != nil || *r.Efficiency != 0 {
+		t.Fatal(r, err)
+	}
+	a.CPU = 0
+	a.GPU = 0
+	a.CertEnergy = 0
+	a.Shot = 4
+	r, err = summarize([]attempt{a}, []task{{ID: "a"}, {ID: "b"}})
+	if err != nil || r.Pass1 != 0 || r.Pass4 != .5 || r.Efficiency != nil || *r.Wh != 0 {
+		t.Fatal(r, err)
+	}
+	a.Shot = 5
+	r, err = summarize([]attempt{a}, nil)
+	if err != nil || r.Pass4 != 0 || r.Pass != 1 {
+		t.Fatal(r, err)
+	}
+	if _, err := summarize([]attempt{a, a}, nil); err == nil {
+		t.Fatal("duplicate shot")
+	}
+	if _, err := summarize([]attempt{a}, []task{{ID: "b"}}); err == nil {
+		t.Fatal("unknown task")
+	}
+}
+
+func TestParse(t *testing.T) {
+	raw, _ := json.Marshal(good())
+	if _, err := parseAttempt(raw); err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]json.RawMessage
+	json.Unmarshal(raw, &obj)
+	for k, v := range obj {
+		if k == "candidate_sha256" || k == "certify_energy_wh" {
+			continue
+		}
+		delete(obj, k)
+		b, _ := json.Marshal(obj)
+		if _, err := parseAttempt(b); err == nil {
+			t.Errorf("missing %s", k)
+		}
+		obj[k] = v
+	}
+	for _, prefix := range []string{`{"x":1,`, `{"shot_idx":3,`, `{"SHOT_IDX":2,`, `{` + "!"} {
+		if _, err := parseAttempt(append([]byte(prefix), raw[1:]...)); err == nil {
+			t.Errorf("accepted %s", prefix)
+		}
+	}
+	for k, values := range map[string][]string{
+		"shot_idx": {"0", "-1", "true", "1.5"}, "check_ok": {"false"}, "apply_ok": {"false"}, "forbidden_constants_ok": {"false"},
+		"axioms": {"null", "[null]", `["sorryAx"]`}, "wall_ms": {"-1", "1e99"}, "gpu_energy_wh": {"NaN", "Inf", "1e500", "-1", "null"}, "api_cost_usd": {"-1"}, "cpu_energy_wh": {"-1"}, "prompt_tokens": {"-1"}, "completion_tokens": {"-1"}, "certify_energy_wh": {"-1"}, "candidate_sha256": {`"bad"`},
+	} {
+		for _, v := range values {
+			key := `"` + k + `":`
+			line := strings.Replace(string(raw), key+string(obj[k]), key+v, 1)
+			if _, err := parseAttempt([]byte(line)); err == nil {
+				t.Errorf("accepted %s=%s", k, v)
+			}
+		}
+	}
+}
+
+func TestRun(t *testing.T) {
+	path, _ := fixture(t, 1)
+	out := t.TempDir() + "/attempts"
+	t.Setenv("BENCH_TOKEN", "test")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var data map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&data); err != nil || r.Method != "POST" {
+			t.Error(err)
+		}
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			if len(data) != 4 || data["messages"] == nil || data["max_tokens"] != 512.0 || data["temperature"] != 0.0 || data["model"] != "m" || r.Header.Get("Authorization") != "Bearer test" {
+				t.Error(data)
+			}
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"by trivial"}}],"usage":{"prompt_tokens":6,"completion_tokens":2}}`)
+		case "/check", "/certify":
+			if r.Header.Get("Authorization") != "" || data["target_decl"] != "f0" || data["lean_code"] != "theorem f0 : True := by trivial" {
+				t.Error(data)
+			}
+			fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	args := []string{"run", "-manifest", path, "-endpoint", server.URL + "/v1", "-model", "m", "-lean-url", server.URL, "-api-key-env", "BENCH_TOKEN", "-canary-only", "-shots", "1", "-out-attempts", out}
+	wantExit(t, 0, append(args, "-dry-run")...)
+	if calls.Load() != 0 {
+		t.Fatal("dry run made requests")
+	}
+	wantExit(t, 0, args...)
+	if calls.Load() != 3 {
+		t.Fatal(calls.Load())
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := parseAttempt(b)
+	if err != nil || !a.Cert || a.Prompt != 6 || a.Completion != 2 {
+		t.Fatal(a, err)
+	}
+	wantExit(t, 0, "score", "-attempts", out, "-manifest", path, "-json")
+	wantExit(t, 2, args...)
+	for _, url := range []string{"http://example.org", "http://localhost.evil", "http://localhost@evil", "http://0.0.0.0", "file:///etc", "https://"} {
+		for _, flag := range []string{"-lean-url", "-endpoint"} {
+			wantExit(t, 2, append(args, flag, url, "-dry-run")...)
+		}
+	}
+}
+
+func TestHoldout(t *testing.T) {
+	_, block := fixture(t, 2)
+	b, err := os.ReadFile(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(b, &entries); err != nil || len(entries) != 2 || entries[0]["problem_id"] != "t000" || entries[0]["statement"] != nil {
+		t.Fatalf("export-sft holdout: %s", b)
+	}
+	for _, k := range []string{"statement_sha256", "module_prefix", "family"} {
+		if entries[0][k] == nil {
+			t.Error(k)
+		}
+	}
+}
+
+func TestAmbiguousRows(t *testing.T) {
+	for _, bad := range []string{
+		`{"task_id":"a","statement":"False","goal_statement":"True"}`,
+		`{"task_id":"a","statement":"False","TASK_ID":"b"}`,
+		`{"task_id":"a","statement":"False","statement_sha256":"bad"}`,
+		`{"task_id":"a","statement":"False","problem_id":"b"}`,
+	} {
+		if _, err := source([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestAttemptBoundaries(t *testing.T) {
+	b, _ := json.Marshal(good())
+	for _, pair := range [][2]string{{digest("a"), ""}, {`"cpu_energy_wh":1`, `"cpu_energy_wh":-1e-500`}} {
+		if _, err := parseAttempt([]byte(strings.Replace(string(b), pair[0], pair[1], 1))); err == nil {
+			t.Error("accepted", pair)
+		}
+	}
+	for mask := 0; mask < 32; mask++ {
+		a := good()
+		a.Apply = mask&1 != 0
+		a.Check = mask&2 != 0
+		a.Cert = mask&4 != 0
+		a.Clean = mask&8 != 0
+		if mask&16 == 0 {
+			a.Axioms = []string{"custom"}
+		}
+		want := (!a.Check || a.Apply) && (!a.Cert || mask == 31)
+		if (a.validate() == nil) != want {
+			t.Error(mask)
+		}
+	}
+}
+
+func TestSFTHeader(t *testing.T) {
+	const sft = `{"problem_id":"p1","goal_statement":"","failed_code":"theorem foo : True := by sorry","repaired_code":"theorem foo : True := by trivial"}`
+	dir := t.TempDir()
+	wantExit(t, 1, "check-leak", "-targets", put(t, dir+"/target", candidate), "-exclude-jsonl", put(t, dir+"/train", sft))
+	for _, tc := range []struct{ raw, header string }{
+		{sft, "theorem foo : True"},
+		{`{"problem_id":"p2","failed_code":"broken","repaired_code":"import Mathlib\nnamespace X\nlemma bar (n : Nat := 1) : \":=\" = \":=\" := by rfl"}`, "import Mathlib\nnamespace X\nlemma bar (n : Nat := 1) : \":=\" = \":=\""},
+	} {
+		ts, err := source([]byte(tc.raw))
+		if err != nil || len(ts) != 1 || ts[0].Statement != tc.header || ts[0].Hash != digest(normalized(tc.header)) {
+			t.Errorf("%v %v", ts, err)
+		}
+	}
+	if _, err := source([]byte(`{"problem_id":"x","failed_code":"-- theorem foo : True := by sorry","repaired_code":"import Mathlib"}`)); err == nil {
+		t.Fatal("accepted missing header")
+	}
+}
+
+func TestImports(t *testing.T) {
+	for _, lib := range []string{"Mathlib", "Lean", "Init", "Std", "Batteries"} {
+		rows, err := source([]byte(fmt.Sprintf(`[{"task_id":"A.a","statement":"import %[1]s\ntheorem a : True"},{"task_id":"B.b","statement":"import %[1]s\nlemma b : True"},{"task_id":"C.c","statement":"import %[1]s.Data\nimport %[1]sExtra\nlemma c : True"}]`, lib)))
+		if err != nil || len(rows) != 3 || len(compare(rows, nil)) != 0 || rows[0].Prefix != "A" || rows[2].Prefix != lib+"Extra" {
+			t.Errorf("%s: %v %v", lib, rows, err)
+		}
+	}
+}
+
+func TestBlankJSONL(t *testing.T) {
+	ts, err := source([]byte(candidate + "\n\n \t\r\n" + negative))
+	if err != nil || len(ts) != 2 {
+		t.Fatal(ts, err)
+	}
+}
+
+func TestPinnedWhitespace(t *testing.T) {
+	for _, field := range []string{"id", "prefix", "family"} {
+		a, err := (row{Problem: "x", Goal: "theorem x : True"}).canonical()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch field {
+		case "id":
+			a.ID = " \t"
+		case "prefix":
+			a.Prefix = " \t"
+		case "family":
+			a.Family = " \t"
+		}
+		m := manifest{Tasks: []task{a}, Canary: []string{a.ID}}
+		m.Pin = m.hash()
+		b, _ := json.Marshal(m)
+		if _, err := pinned(b); err == nil {
+			t.Error(field)
+		}
+	}
+}
+
+func TestRunCertifyFailure(t *testing.T) {
+	path, _ := fixture(t, 2)
+	out := t.TempDir() + "/rows"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"by trivial"}}]}`)
+		case "/check":
+			fmt.Fprint(w, `{"ok":true}`)
+		case "/certify":
+			if calls.Add(1) == 1 {
+				w.WriteHeader(422)
+				fmt.Fprint(w, `{"ok":false,"axioms":[]}`)
+				return
+			}
+			fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
+		}
+	}))
+	defer server.Close()
+	wantExit(t, 0, "run", "-manifest", path, "-endpoint", server.URL, "-lean-url", server.URL, "-model", "m", "-shots", "2", "-out-attempts", out)
+	b, err := os.ReadFile(out)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if err != nil || len(lines) != 4 {
+		t.Fatal(lines, err)
+	}
+	for i, line := range lines {
+		a, err := parseAttempt([]byte(line))
+		if err != nil || a.Cert != (i != 0) || i == 0 && a.Error != "certify" {
+			t.Fatal(a, err)
+		}
+	}
+}
+
+func TestRunWorkerErrors(t *testing.T) {
+	const failed = `{"ok":false,"axioms":[]}`
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{
+		{400, failed}, {500, failed}, {503, failed}, {504, failed},
+		{422, "{"}, {422, `{"ok":true,"axioms":[]}`}, {422, `{"ok":false}`}, {422, failed},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		}))
+		var v verdict
+		r := runner{lean: s.URL}
+		path := "/certify"
+		if tc.status == 422 && tc.body == failed {
+			path = "/check"
+		}
+		if err := r.post(s.URL+path, "", nil, &v); err == nil {
+			t.Error(tc)
+		}
+		s.Close()
+	}
+}
+
+func TestRunHeadersAndConstants(t *testing.T) {
+	const base = "theorem foo : True"
+	for _, tc := range []struct {
+		suffix, body, code, constant, flag string
+		clean                              bool
+	}{
+		{"", "by trivial", " := by trivial", "Badger", "true", true},
+		{" :=", "by trivial", " := by trivial", "Bad", "", false},
+		{" := by", "trivial", " := by\n  trivial", "Bad.x.y", "true", false},
+		{" := \n\tby ", "trivial", " := by\n  trivial", "Good", "false", false},
+		{" :=by", "trivial", " := by\n  trivial", "Good", "true", true},
+	} {
+		t.Run(tc.suffix+tc.constant, func(t *testing.T) {
+			a, err := (row{Problem: "x", Goal: base + tc.suffix}).canonical()
+			if err != nil || a.Hash != digest(base) {
+				t.Error(a, err)
+			}
+			a.Toolchain = ""
+			a.Forbidden = []string{"Bad"}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/chat":
+					fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, tc.body)
+				case "/check":
+					var req map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req["lean_code"] != base+tc.code || req["toolchain"] != nil {
+						t.Error(req, err)
+					}
+					check := map[string]any{"ok": true, "constants_used": []string{tc.constant}, "diagnostics": []string{}}
+					if tc.flag != "" {
+						check["forbidden_constants_ok"] = tc.flag == "true"
+					}
+					if err := json.NewEncoder(w).Encode(check); err != nil {
+						t.Error(err)
+					}
+				case "/certify":
+					fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
+				}
+			}))
+			defer s.Close()
+			r := runner{chat: s.URL + "/chat", lean: s.URL}
+			got, err := r.try(a, 1, 0)
+			if err != nil || got.Toolchain != "unspecified" || got.Clean != tc.clean || got.Cert != tc.clean {
+				t.Error(got, err)
+			}
+		})
+	}
+}

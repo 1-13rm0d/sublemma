@@ -33,6 +33,7 @@
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
 | [premise-search](premise-search/) | Go | Deterministic zero-ML hybrid BM25 + Lean constant overlap premise and template retriever over `catalog-export` JSONL. |
 | [prime-bound-cert](prime-bound-cert/) | Go | Verify primality certificates and prime bounds, select witnesses, and emit Lean proofs for supported modes. |
+| [proof-bench](proof-bench/) | Go | Seal Lean benchmarks, check for training overlap, run portable inference, and score certified proofs per Wh. |
 | [rect-cover-screen](rect-cover-screen/) | Go | Screen a finite Boolean matrix for an unrestricted monochrome rectangle cover against a target cap. |
 | [rectangle-repair](rectangle-repair/) | Go | Find two-rectangle repairs for partial Boolean matrix covers or return a verifiable odd-cycle obstruction. |
 | [repunit-pair-sieve](repunit-pair-sieve/) | Go | Deterministic sieve for ruling out simultaneous odd-prime repunit equalities `L_n(r) = p = L_m(s)`. |

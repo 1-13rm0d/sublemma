@@ -2,6 +2,7 @@ module
 
 public import Sublemma.Algebra.FlatBaseChange
 public import Sublemma.Algebra.QuadraticSOS
+public import Sublemma.Algebra.SturmSign
 public import Sublemma.Analysis.IntegerHorner
 public import Sublemma.Analysis.LinearProjection
 public import Sublemma.Analysis.LogBounds

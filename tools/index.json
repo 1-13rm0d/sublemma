@@ -420,6 +420,17 @@
       "invoke_template": "go run ./spoof-opn-check -spec {spec}"
     },
     {
+      "name": "sturm-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "real_analysis",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["sturm", "root isolation", "strict positivity", "square-free"],
+      "lean_constants": ["squareFreePart_roots_eq", "cauchy_root_bound", "sturm_halfOpen_count", "strictPos_of_sturm_cert"],
+      "invoke_template": "go run ./sturm-cert -spec {spec}"
+    },
+    {
       "name": "sublemma-t0",
       "lang": "go",
       "role": "utility",

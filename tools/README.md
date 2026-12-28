@@ -40,6 +40,7 @@
 | [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
 | [sos-cert](sos-cert/) | Go | Exact rational higher-degree real (`real_sos`) and symmetry-reduced Boolean (`boolean_sos`) sum-of-squares certifier over `Q[x_1,...,x_n]` with Mathlib Lean 4 emission. |
 | [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
+| [sturm-cert](sturm-cert/) | Go | Isolate distinct real roots and certify strict interval positivity using exact Sturm sequences. |
 | [sublemma-t0](sublemma-t0/) | Go | Audit a statement, route deterministic tools and verify Lean proofs or counterexamples. |
 
 [The routing index](index.json) lists these tools in the same order. Update both

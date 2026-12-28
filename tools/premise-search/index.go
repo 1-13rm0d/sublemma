@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	indexFormatVersion = 2
+	indexFormatVersion = 3
 	defaultBlockWidth  = 32
 
 	bm25K1 = 1.2
@@ -28,6 +28,11 @@ const (
 type Posting struct {
 	DocID uint32
 	TF    uint16
+}
+
+type termList struct {
+	IDs *EF
+	TF  []uint16
 }
 
 // DocRecord stores normalized searchable metadata for one premise or template.
@@ -61,9 +66,9 @@ type Index struct {
 	FormatVersion int
 	Docs          []DocRecord
 	AvgDocLen     float64
-	Postings      map[string][]Posting
+	TermLists     map[string]termList
 	TermIDF       map[string]float64
-	ConstPostings map[string][]uint32
+	ConstLists    map[string]*EF
 	ConstIDF      map[string]float64
 
 	scratchPool sync.Pool // unexported: ignored by encoding/gob
@@ -201,14 +206,30 @@ func declLeafName(declName string) string {
 func BuildIndex(entries []CatalogEntry, templates []templateEntry, opts BuildOptions) *Index {
 	idx := &Index{
 		FormatVersion: indexFormatVersion,
-		Postings:      make(map[string][]Posting),
+		TermLists:     make(map[string]termList),
 		TermIDF:       make(map[string]float64),
-		ConstPostings: make(map[string][]uint32),
+		ConstLists:    make(map[string]*EF),
 		ConstIDF:      make(map[string]float64),
 	}
 
+	terms := make(map[string][]uint32)
+	constants := make(map[string][]uint32)
 	var docConsts [][]string
 	totalLen := 0
+	addPostings := func(docID uint32, tokens, consts []string) {
+		docConsts = append(docConsts, consts)
+
+		tf := termFreqs(tokens)
+		for term, count := range tf {
+			terms[term] = append(terms[term], docID)
+			l := idx.TermLists[term]
+			l.TF = append(l.TF, count)
+			idx.TermLists[term] = l
+		}
+		for _, c := range consts {
+			constants[c] = append(constants[c], docID)
+		}
+	}
 
 	for _, e := range entries {
 		if e.HasSorry {
@@ -275,15 +296,7 @@ func BuildIndex(entries []CatalogEntry, templates []templateEntry, opts BuildOpt
 			Docstring:      e.Docstring,
 			DocLen:         docLen,
 		})
-		docConsts = append(docConsts, consts)
-
-		tf := termFreqs(tokens)
-		for term, count := range tf {
-			idx.Postings[term] = append(idx.Postings[term], Posting{DocID: docID, TF: count})
-		}
-		for _, c := range consts {
-			idx.ConstPostings[c] = append(idx.ConstPostings[c], docID)
-		}
+		addPostings(docID, tokens, consts)
 	}
 
 	for _, tmpl := range templates {
@@ -312,15 +325,7 @@ func BuildIndex(entries []CatalogEntry, templates []templateEntry, opts BuildOpt
 			SourcePath:    tmpl.SourcePath,
 			DocLen:        docLen,
 		})
-		docConsts = append(docConsts, leanConsts)
-
-		tf := termFreqs(tokens)
-		for term, count := range tf {
-			idx.Postings[term] = append(idx.Postings[term], Posting{DocID: docID, TF: count})
-		}
-		for _, c := range leanConsts {
-			idx.ConstPostings[c] = append(idx.ConstPostings[c], docID)
-		}
+		addPostings(docID, tokens, leanConsts)
 	}
 
 	n := float64(len(idx.Docs))
@@ -331,11 +336,23 @@ func BuildIndex(entries []CatalogEntry, templates []templateEntry, opts BuildOpt
 	}
 
 	// Precompute BM25 IDF and constant IDF weights.
-	for term, plist := range idx.Postings {
+	compress := func(ids []uint32) *EF {
+		e, err := encodeEF(ids, uint32(len(idx.Docs)))
+		if err != nil {
+			// Internal invariant: addPostings emits unique IDs in document order.
+			panic(err)
+		}
+		return e
+	}
+	for term, plist := range terms {
+		l := idx.TermLists[term]
+		l.IDs = compress(plist)
+		idx.TermLists[term] = l
 		df := float64(len(plist))
 		idx.TermIDF[term] = math.Log((n-df+0.5)/(df+0.5) + 1.0)
 	}
-	for c, plist := range idx.ConstPostings {
+	for c, plist := range constants {
+		idx.ConstLists[c] = compress(plist)
 		df := float64(len(plist))
 		idx.ConstIDF[c] = math.Log((n+1.0)/(df+1.0)) + 1.0
 	}
@@ -387,7 +404,7 @@ func LoadIndex(path string) (*Index, error) {
 		return nil, fmt.Errorf("decode index %q: %w", path, err)
 	}
 	if idx.FormatVersion != indexFormatVersion {
-		return nil, fmt.Errorf("unsupported index format version %d (want %d)", idx.FormatVersion, indexFormatVersion)
+		return nil, fmt.Errorf("unsupported index format version %d (want %d), rebuild with --build-index", idx.FormatVersion, indexFormatVersion)
 	}
 	if err := validateIndex(&idx); err != nil {
 		return nil, fmt.Errorf("corrupt index %q: %w", path, err)
@@ -417,35 +434,28 @@ func validateIndex(idx *Index) error {
 			return fmt.Errorf("term %q has invalid IDF %v", term, v)
 		}
 	}
-	for term, plist := range idx.Postings {
-		if !isFiniteNonNeg(idx.TermIDF[term]) {
-			return fmt.Errorf("term %q has invalid IDF %v", term, idx.TermIDF[term])
+	if len(idx.TermLists) != len(idx.TermIDF) || len(idx.ConstLists) != len(idx.ConstIDF) {
+		return fmt.Errorf("missing posting lists")
+	}
+	for term, l := range idx.TermLists {
+		if err := l.IDs.validate(nDocs); err != nil {
+			return fmt.Errorf("term %q: %w", term, err)
 		}
-		for i, p := range plist {
-			if i > 0 && p.DocID <= plist[i-1].DocID {
-				return fmt.Errorf("unordered term %q", term)
-			}
-			if p.DocID >= nDocs {
-				return fmt.Errorf("term %q posting DocID %d out of range (%d docs)", term, p.DocID, nDocs)
+		if _, ok := idx.TermIDF[term]; !ok || len(l.TF) == 0 || len(l.TF) != l.IDs.N {
+			return fmt.Errorf("invalid term list %q", term)
+		}
+		for _, tf := range l.TF {
+			if tf == 0 {
+				return fmt.Errorf("zero TF for %q", term)
 			}
 		}
 	}
-	for c, v := range idx.ConstIDF {
-		if !isFiniteNonNeg(v) {
-			return fmt.Errorf("constant %q has invalid IDF %v", c, v)
+	for c, l := range idx.ConstLists {
+		if err := l.validate(nDocs); err != nil {
+			return fmt.Errorf("constant %q: %w", c, err)
 		}
-	}
-	for c, plist := range idx.ConstPostings {
-		if !isFiniteNonNeg(idx.ConstIDF[c]) {
-			return fmt.Errorf("constant %q has invalid IDF %v", c, idx.ConstIDF[c])
-		}
-		for i, docID := range plist {
-			if i > 0 && docID <= plist[i-1] {
-				return fmt.Errorf("unordered constant %q", c)
-			}
-			if docID >= nDocs {
-				return fmt.Errorf("constant %q posting DocID %d out of range (%d docs)", c, docID, nDocs)
-			}
+		if v, ok := idx.ConstIDF[c]; !ok || !isFiniteNonNeg(v) || l.N == 0 {
+			return fmt.Errorf("invalid constant %q", c)
 		}
 	}
 	return idx.validateBlocks()
@@ -635,20 +645,19 @@ func (r *ranking) linear(sortedQTerms, qConsts []string) {
 	}
 	invAvgDL := bm25B / avgDL
 	for _, term := range sortedQTerms {
-		plist := idx.Postings[term]
-		if len(plist) == 0 {
+		plist := idx.TermLists[term]
+		if plist.IDs == nil {
 			continue
 		}
 		idf := idx.TermIDF[term]
 		idfScale := idf * (bm25K1 + 1.0)
-		for _, p := range plist {
-			docID := p.DocID
+		plist.IDs.scan(func(i int, docID uint32) {
 			if seen[docID] != gen {
 				seen[docID] = gen
 				touched = append(touched, docID)
 			}
-			bm25Scores[docID] += idx.contribution(p, idfScale, invAvgDL)
-		}
+			bm25Scores[docID] += idx.contribution(Posting{docID, plist.TF[i]}, idfScale, invAvgDL)
+		})
 	}
 
 	for _, c := range qConsts {
@@ -657,13 +666,14 @@ func (r *ranking) linear(sortedQTerms, qConsts []string) {
 			continue
 		}
 
-		for _, docID := range idx.ConstPostings[c] {
+		ids := idx.ConstLists[c]
+		ids.scan(func(_ int, docID uint32) {
 			if seen[docID] != gen {
 				seen[docID] = gen
 				touched = append(touched, docID)
 			}
 			constInter[docID] += w
-		}
+		})
 	}
 	sc.touched = touched
 

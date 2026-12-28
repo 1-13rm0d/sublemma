@@ -278,7 +278,7 @@ func TestHardeningNegativeControls(t *testing.T) {
 		FormatVersion: indexFormatVersion,
 		Docs:          []DocRecord{{DeclName: "x", DocLen: 1}},
 		AvgDocLen:     1.0,
-		Postings:      map[string][]Posting{"x": {{DocID: 99, TF: 1}}},
+		TermLists:     map[string]termList{"x": {IDs: &EF{N: 1, U: 1, Words: []uint64{2}}, TF: []uint16{1}}},
 		TermIDF:       map[string]float64{"x": 1.0},
 	}
 	var buf bytes.Buffer

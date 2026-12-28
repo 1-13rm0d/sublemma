@@ -3,7 +3,6 @@ package main
 import (
 	"container/heap"
 	"math/bits"
-	"sort"
 )
 
 type premise struct {
@@ -20,27 +19,28 @@ func (idx *Index) coveragePool(hits []SearchHit, terms, constants []string) ([]p
 		pool[i].cost = (size + 3) / 4
 	}
 	var weights []uint64
-	add := func(df int, docAt func(int) uint32) {
-		if df == 0 {
+	add := func(ids *EF) {
+		if ids == nil {
 			return
 		}
 		// Integer IDF in bits. At most 32 per feature for uint32 doc IDs.
+		df := ids.N
 		feature := len(weights)
 		weights = append(weights, uint64(bits.Len(uint(len(idx.Docs)/df))))
 		for i, h := range hits {
-			j := sort.Search(df, func(j int) bool { return docAt(j) >= h.docID })
-			if j < df && docAt(j) == h.docID {
+			j := ids.NextGEQ(h.docID)
+			if j < df && ids.Access(j) == h.docID {
 				pool[i].features = append(pool[i].features, feature)
 			}
 		}
 	}
 	for _, term := range terms {
-		p := idx.Postings[term]
-		add(len(p), func(j int) uint32 { return p[j].DocID })
+		p := idx.TermLists[term]
+		add(p.IDs)
 	}
 	for _, c := range constants {
-		p := idx.ConstPostings[c]
-		add(len(p), func(j int) uint32 { return p[j] })
+		p := idx.ConstLists[c]
+		add(p)
 	}
 	return pool, weights
 }

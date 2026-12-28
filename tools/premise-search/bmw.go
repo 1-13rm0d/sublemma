@@ -20,13 +20,15 @@ func upperSum(s float64, n uint64) float64 {
 }
 
 type cursor struct {
+	nextBlock     int
+	at            efCursor
 	keyOrder, bi  int
 	block         uint32
 	weight, bound float64 // term scale and max BM25, or constant IDF and min mass
 	terms         []BlockMaxPostingList
-	posts         []Posting
+	tf            []uint16
 	constants     []ConstBlockMaxList
-	ids           []uint32
+	ids           *EF
 }
 
 func (c *cursor) blockAt(i int) uint32 {
@@ -108,13 +110,13 @@ func (r *ranking) bmw(terms, constants []string) {
 	lists := make([]cursor, 0, len(terms)+len(constants))
 	for _, k := range terms {
 		if blocks := idx.TermBlocks[k]; len(blocks) > 0 {
-			lists = append(lists, cursor{keyOrder: len(lists), terms: blocks, posts: idx.Postings[k], weight: idx.TermIDF[k] * (bm25K1 + 1), bound: idx.TermMaxBM25[k]})
+			lists = append(lists, cursor{keyOrder: len(lists), terms: blocks, tf: idx.TermLists[k].TF, ids: idx.TermLists[k].IDs, weight: idx.TermIDF[k] * (bm25K1 + 1), bound: idx.TermMaxBM25[k]})
 		}
 	}
 	nTerms := len(lists)
 	for _, k := range constants {
 		if blocks := idx.ConstBlocks[k]; len(blocks) > 0 {
-			lists = append(lists, cursor{keyOrder: len(lists), constants: blocks, ids: idx.ConstPostings[k], weight: idx.ConstIDF[k], bound: idx.ConstMinMass[k]})
+			lists = append(lists, cursor{keyOrder: len(lists), constants: blocks, ids: idx.ConstLists[k], weight: idx.ConstIDF[k], bound: idx.ConstMinMass[k]})
 		}
 	}
 	active := make([]*cursor, len(lists))
@@ -135,6 +137,7 @@ func (r *ranking) walk(lists []cursor, active []*cursor, first bool) {
 	idx := r.idx
 	for i := range lists {
 		c := &lists[i]
+		c.nextBlock, c.at = 0, efCursor{}
 		c.bi, c.block = 0, c.blockAt(0)
 		active[i] = c
 	}
@@ -197,25 +200,22 @@ func (r *ranking) scoreBlock(aligned []*cursor, base uint32, first bool, raw, in
 	idx := r.idx
 	inv := bm25B / idx.AvgDocLen
 	for _, c := range aligned {
-		var start uint32
+		if c.bi != c.nextBlock {
+			c.at = c.ids.seekGEQ(base)
+		}
+		c.nextBlock = c.bi + 1
 		if c.terms != nil {
-			if c.bi > 0 {
-				start = c.terms[c.bi-1].End
-			}
-			for _, p := range c.posts[start:c.terms[c.bi].End] {
-				i := p.DocID - base
-				raw[i] += idx.contribution(p, c.weight, inv)
+			c.at = c.ids.scanTo(c.at, int(c.terms[c.bi].End), func(j int, id uint32) {
+				i := id - base
+				raw[i] += idx.contribution(Posting{id, c.tf[j]}, c.weight, inv)
 				touched[i/32] |= 1 << (i % 32)
-			}
+			})
 		} else {
-			if c.bi > 0 {
-				start = c.constants[c.bi-1].End
-			}
-			for _, id := range c.ids[start:c.constants[c.bi].End] {
+			c.at = c.ids.scanTo(c.at, int(c.constants[c.bi].End), func(_ int, id uint32) {
 				i := id - base
 				inter[i] += c.weight
 				touched[i/32] |= 1 << (i % 32)
-			}
+			})
 		}
 	}
 	for word, mask := range touched {

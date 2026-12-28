@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -137,11 +138,18 @@ func parse(data []byte, expected string, blocks blocklist) (row, error) {
 }
 
 func readRows(in io.Reader, module string, blocks blocklist) ([]row, error) {
+	return readRowsContext(context.Background(), in, module, blocks)
+}
+
+func readRowsContext(ctx context.Context, in io.Reader, module string, blocks blocklist) ([]row, error) {
 	s := bufio.NewScanner(in)
 	s.Buffer(nil, maxLine+2)
 	seen := map[string]bool{}
 	var rows []row
 	for s.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r, err := parse(s.Bytes(), module, blocks)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", len(rows)+1, err)

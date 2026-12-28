@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/1-13rm0d/sublemma/tools/internal/safefile"
@@ -35,6 +36,7 @@ type config struct {
 	lake, lean, mine, out, report, block string
 	modules, files                       []string
 	timeout                              time.Duration
+	jobs                                 int
 }
 
 func split(dst *[]string) func(string) error {
@@ -129,8 +131,8 @@ func (c config) sources(blocks blocklist) (map[string]string, error) {
 	return paths, nil
 }
 
-func (c config) mineOne(mod, path string, blocks blocklist) ([]row, *metrics, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+func (c config) mineOne(parent context.Context, mod, path string, blocks blocklist) ([]row, *metrics, error) {
+	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 	args := []string{c.lean, "--run", c.mine, path, mod}
 	if c.lake != "" {
@@ -150,7 +152,7 @@ func (c config) mineOne(mod, path string, blocks blocklist) ([]row, *metrics, er
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := readRows(bytes.NewReader(data), mod, blocks)
+	rows, err := readRowsContext(parent, bytes.NewReader(data), mod, blocks)
 	return rows, &metrics{Module: mod, Raw: len(rows), Wall: elapsed.Milliseconds(), Peak: peakRSS(cmd)}, err
 }
 
@@ -161,6 +163,9 @@ func (m *metrics) finish(data []byte) {
 
 func (c config) extract(blocks blocklist) (report, error) {
 	var rep report
+	if c.jobs < 1 || c.jobs > 64 {
+		return rep, errors.New("-jobs must be between 1 and 64")
+	}
 	var err error
 	c.mine, err = filepath.Abs(c.mine)
 	if err != nil {
@@ -181,16 +186,17 @@ func (c config) extract(blocks blocklist) (report, error) {
 		names = append(names, mod)
 	}
 	slices.Sort(names)
-	var all []row
 	start := time.Now()
-	for _, mod := range names {
-		rows, m, err := c.mineOne(mod, paths[mod], blocks)
-		if err != nil {
-			return rep, fmt.Errorf("%s: %w", mod, err)
-		}
+	results, err := c.mineModules(names, paths, blocks)
+	if err != nil {
+		return rep, err
+	}
+	var all []row
+	for _, result := range results {
+		m := result.metrics
 		rep.Modules = append(rep.Modules, m)
 		rep.Total.Peak = max(rep.Total.Peak, m.Peak)
-		all = append(all, rows...)
+		all = append(all, result.rows...)
 	}
 	rep.Total.Raw = len(all)
 	all = dedup(all)
@@ -223,6 +229,49 @@ func (c config) extract(blocks blocklist) (report, error) {
 	return rep, err
 }
 
+type moduleResult struct {
+	rows    []row
+	metrics *metrics
+	err     error
+}
+
+func (c config) mineModules(names []string, paths map[string]string, blocks blocklist) ([]moduleResult, error) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	results := make([]moduleResult, len(names))
+	queue := make(chan int)
+	var wg sync.WaitGroup
+	for range min(c.jobs, len(names)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range queue {
+				if ctx.Err() != nil {
+					return
+				}
+				mod := names[i]
+				r := &results[i]
+				r.rows, r.metrics, r.err = c.mineOne(ctx, mod, paths[mod], blocks)
+				if r.err != nil {
+					cancel(fmt.Errorf("%s: %w", mod, r.err))
+					return
+				}
+			}
+		}()
+	}
+dispatch:
+	for i := range names {
+		select {
+		case queue <- i:
+		case <-ctx.Done():
+			break dispatch
+		}
+	}
+	close(queue)
+	wg.Wait()
+	return results, context.Cause(ctx)
+}
+
 func run(args []string) error {
 	if len(args) == 0 || (args[0] != "validate" && args[0] != "extract") {
 		return errors.New("usage: tactic-mine extract|validate [flags]")
@@ -244,6 +293,7 @@ func run(args []string) error {
 		f.StringVar(&c.lake, "lake-dir", "", "Lake project")
 		f.StringVar(&c.out, "out", "", "output JSONL")
 		f.StringVar(&c.report, "report", "", "metrics JSON")
+		f.IntVar(&c.jobs, "jobs", 1, "maximum concurrent modules (1..64)")
 		f.DurationVar(&c.timeout, "timeout", 180*time.Second, "per-module timeout")
 		f.Func("files", "Lean paths, repeatable or comma-separated", split(&c.files))
 		f.Func("modules", "Mathlib modules, repeatable or comma-separated", split(&c.modules))

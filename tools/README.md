@@ -44,6 +44,7 @@
 | [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
 | [sturm-cert](sturm-cert/) | Go | Isolate distinct real roots and certify strict interval positivity using exact Sturm sequences. |
 | [sublemma-t0](sublemma-t0/) | Go | Audit a statement, route deterministic tools and verify Lean proofs or counterexamples. |
+| [tactic-mine](tactic-mine/) | Go and Lean | Extract and validate deduplicated Lean tactic transitions with an optional proof-bench contamination check. |
 
 [The routing index](index.json) lists these tools in the same order. Update both
 when adding a tool and run `go test ./internal/toolindex`. Invocation templates

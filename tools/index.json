@@ -462,6 +462,17 @@
       "keywords": ["tier zero", "statement audit", "deterministic routing"],
       "lean_constants": [],
       "invoke_template": "go run ./sublemma-t0 -statement {statement}"
+    },
+    {
+      "name": "tactic-mine",
+      "lang": "go",
+      "role": "screen",
+      "domain": "proof_evaluation",
+      "verify_mode": "standalone",
+      "input_format": "jsonl",
+      "keywords": ["tactic", "InfoTree", "proof transitions"],
+      "lean_constants": [],
+      "invoke_template": "go run ./tactic-mine validate -in {file} -json"
     }
   ]
 }

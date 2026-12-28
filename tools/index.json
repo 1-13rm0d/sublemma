@@ -167,6 +167,17 @@
       "invoke_template": "go run ./egraph-cert -mode solve -spec {spec}"
     },
     {
+      "name": "escalation-sched",
+      "lang": "go",
+      "role": "screen",
+      "domain": "probability",
+      "verify_mode": "none",
+      "input_format": "json_spec",
+      "keywords": ["Weitzman", "Pandora box", "Luby", "universal restarts", "optimal stopping"],
+      "lean_constants": [],
+      "invoke_template": "go run ./escalation-sched weitzman --in {spec}"
+    },
+    {
       "name": "evolve-cex",
       "lang": "rust",
       "role": "falsifier",

@@ -156,6 +156,17 @@
       "invoke_template": "go run ./cyclotomic-square-sweep -d {d} -k {k}"
     },
     {
+      "name": "egraph-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "logic",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["congruence closure", "e-graph", "ground equality", "term rewriting"],
+      "lean_constants": ["Eq.trans", "congr", "Sublemma.Logic.CongruenceCert.checkCert_sound"],
+      "invoke_template": "go run ./egraph-cert -mode solve -spec {spec}"
+    },
+    {
       "name": "evolve-cex",
       "lang": "rust",
       "role": "falsifier",

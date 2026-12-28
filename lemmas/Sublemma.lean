@@ -17,6 +17,7 @@ public import Sublemma.Data.BitmaskSieve
 public import Sublemma.Data.IntervalBoxSplit
 public import Sublemma.Data.PopCount
 public import Sublemma.Data.SparseGridWindow
+public import Sublemma.Logic.CongruenceCert
 public import Sublemma.NumberTheory.Arithmetic
 public import Sublemma.NumberTheory.ChebyshevTheta
 public import Sublemma.NumberTheory.CoveringSystems

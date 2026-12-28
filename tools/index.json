@@ -398,6 +398,17 @@
       "invoke_template": "go run ./rup-hints -spec {spec} -lean-out {lean} -status-json {status}"
     },
     {
+      "name": "sos-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "real_algebraic_geometry",
+      "verify_mode": "mathlib",
+      "input_format": "json_spec",
+      "keywords": ["sos", "sum of squares", "boolean sos", "real sos", "polynomial nonnegativity", "positivstellensatz", "symmetry reduction"],
+      "lean_constants": ["SOSCert", "sq_nonneg"],
+      "invoke_template": "go run ./sos-cert -spec {spec}"
+    },
+    {
       "name": "spoof-opn-check",
       "lang": "go",
       "role": "falsifier",

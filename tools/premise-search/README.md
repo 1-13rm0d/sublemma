@@ -9,8 +9,29 @@ Fast, deterministic, zero-ML hybrid premise and template retriever for Lean 4 pr
 - **Mandatory `--toolchain` isolation:** Normalizes toolchains to canonical `leanprover/lean4:<tag>` and enforces strict toolchain matching for `mathlib4`, `mathstore_own`, and `sublemma_proof` entries (zero cross-toolchain Mathlib leakage), while optionally surfacing verified `sublemma_lemma` rungs tagged with `cross_toolchain: true`.
 - **Hygiene & leakage-free evaluation:** Excludes `has_sorry == true`, `visibility == "private"`, and wrapper names (`--exclude-name main,solution`) at index time, and supports `--exclude-problem-id` / `--exclude-sha256` per query for leakage-free held-out Recall@5 / Recall@10 benchmarking.
 - **Exact search modes** — `--scan-mode bmw` (default) finds the highest eligible BM25 score, then skips blocks that cannot reach the rounded top-K threshold. Use `--scan-mode linear` for an exhaustive comparison. Both modes support single and batch queries.
-- **Index format v2** — Rebuild v1 caches with `--build-index` before using either mode. The new format stores posting bounds and origin flags for blocks of 32 documents. Saving and loading enforce a 768 MiB cache limit.
+- **Index format v3** — Rebuild v1 and v2 caches with `--build-index` before using either mode. Saving and loading enforce a 768 MiB cache limit.
 - **Sub-100ms scale:** Supports both batch JSONL queries (`--queries`) and prebuilt binary `.gob` index persistence (`--build-index` / `--index`).
+
+## Compressed postings
+
+Version 3 stores term and constant document IDs as Block-Partitioned Elias–Fano
+bit streams. Term frequencies stay in posting order in a separate uint16 slice.
+For n IDs below U, the low stream packs the bottom ℓ = floor(log₂(U/n)) bits
+of each ID. The high stream sets bit (ID >> ℓ) + i for posting i and ends in
+a zero. Empty lists have no payload.
+
+The encoder compares the global bit count G with the sum P for M blocks of
+32 postings (including any short final block). Each block subtracts its first
+ID and uses the inclusive span as its universe. Its 128-bit header stores the
+first and last IDs and a 64-bit payload offset. The encoder partitions only
+when **G − P > 128 M**. Ties keep the global stream. Only the last word is padded.
+
+BMW retains score bounds and origin flags for groups of 32 **documents**.
+After skipping a group, its NextGEQ cursor finds the first ID at or above the
+new group start by selecting the preceding zero and checking low bits.
+Adjacent groups resume at the saved bit position. Linear search streams IDs
+in order. Token-budget packing uses NextGEQ and Access for membership checks.
+Loading validates the encoded lists and recomputes bounds before searching.
 
 ## Usage
 

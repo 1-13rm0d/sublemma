@@ -173,7 +173,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			summary := map[string]any{
 				"index_path": *buildIndexPath,
 				"doc_count":  len(idx.Docs),
-				"term_count": len(idx.Postings),
+				"term_count": len(idx.TermLists),
 			}
 			b, _ := json.MarshalIndent(summary, "", "  ")
 			b = append(b, '\n')

@@ -102,12 +102,15 @@ func TestBMWRandom(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 400 {
-			shadow(t, idx, SearchQuery{Query: words(), Toolchain: tc[rng.Intn(2)], TopK: 1 + rng.Intn(12),
+			q := SearchQuery{Query: words(), Toolchain: tc[rng.Intn(2)], TopK: 1 + rng.Intn(12),
 				SublemmaBoost: []float64{.2, 1, 1.25, 4}[rng.Intn(4)],
 				BM25Weight:    float64(rng.Intn(4)), JaccardWeight: float64(rng.Intn(4)),
 				AllowCrossToolchainSublemma: rng.Intn(2) == 1,
 				ExcludeProblemIDs:           map[string]bool{fmt.Sprint(rng.Intn(7)): true},
-				ExcludeSHA256s:              map[string]bool{entries[rng.Intn(len(entries))].SourceSHA256: true}})
+				ExcludeSHA256s:              map[string]bool{entries[rng.Intn(len(entries))].SourceSHA256: true}}
+			shadow(t, idx, q)
+			q.TokenBudget = 30
+			shadow(t, idx, q)
 		}
 	}
 }
@@ -129,8 +132,9 @@ func TestBMWCache(t *testing.T) {
 		"underestimate": func(i *Index) { i.TermMaxBM25["needle"] = 0 },
 		"negative":      func(i *Index) { i.ConstMinMass["needle"] = -1 },
 		"missing":       func(i *Index) { delete(i.TermBlocks, "needle") },
-		"duplicate":     func(i *Index) { i.Postings["needle"][1].DocID = 0 },
-		"reverse":       func(i *Index) { i.ConstPostings["needle"][0] = 2 },
+		"duplicate":     func(i *Index) { i.TermLists["needle"].IDs.Words[0] = 0b010011 },
+		"bad TF":        func(i *Index) { i.TermLists["needle"].TF[0] = 0 },
+		"truncated":     func(i *Index) { i.ConstLists["needle"].Words = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			idx := BuildIndex([]CatalogEntry{e, e, e}, nil, BuildOptions{})
@@ -236,7 +240,9 @@ func TestBMWPostingSkips(t *testing.T) {
 	idx := BuildIndex(entries, nil, BuildOptions{})
 	q := SearchQuery{Query: "NEEDLE", Toolchain: defaultToolchain, TopK: 1, BM25Weight: 1}
 	want := shadow(t, idx, q)
-	idx.Postings["needle"] = idx.Postings["needle"][:32:32]
+	l := idx.TermLists["needle"]
+	l.TF = l.TF[:32:32]
+	idx.TermLists["needle"] = l
 	if got, err := idx.Search(q); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected winner %+v %v", got, err)
 	}

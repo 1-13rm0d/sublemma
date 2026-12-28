@@ -290,9 +290,25 @@ func cluster(group []candidate, id int, avg float64) (Cluster, error) {
 }
 
 func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
+	return rankWithMode(rows, n, top, threshold, scanModeAuto)
+}
+
+func rankWithMode(rows []candidate, n, top int, threshold float64, mode scanMode) (Report, error) {
+	report, _, err := rankWithStats(rows, n, top, threshold, mode)
+	return report, err
+}
+
+func rankWithStats(rows []candidate, n, top int, threshold float64, mode scanMode) (Report, scanStats, error) {
+	stats := scanStats{totalPairs: int64(len(rows)) * int64(len(rows)-1) / 2}
 	r := Report{1, Counts{n, len(rows), n - len(rows)}, threshold, top, []Cluster{}, []Cluster{}}
 	slices.SortFunc(rows, compare)
 	used := make([]bool, len(rows))
+	var index *scanIndex
+	if mode == scanModeLSH || (mode == scanModeAuto && len(rows) >= autoLSHThreshold) {
+		if b, width := selectLSHParams(threshold); b > 0 {
+			index = newScanIndex(rows, b, width)
+		}
+	}
 	// Compare every member directly to a fixed seed. Reserve same-name
 	// matches first so generic signature overlap cannot absorb known copies.
 	for _, named := range []bool{true, false} {
@@ -302,11 +318,25 @@ func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
 			}
 			group := []candidate{a}
 			sum := 0.0
-			for j := i + 1; j < len(rows); j++ {
+			var hits []int
+			count := len(rows) - i - 1
+			if index != nil {
+				hits = index.gather(rows, used, i, named)
+				count = len(hits)
+			}
+			for k := range count {
+				j := i + 1 + k
+				if index != nil {
+					j = hits[k]
+					if j <= i {
+						continue
+					}
+				}
 				b := rows[j]
 				if used[j] || b.Root == "" || a.Root == b.Root || (named && a.short != b.short) {
 					continue
 				}
+				stats.candidatesChecked++
 				if sim := similarity(a, b); sim >= threshold {
 					group = append(group, b)
 					used[j] = true
@@ -319,7 +349,7 @@ func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
 			used[i] = true
 			c, err := cluster(group, i+1, sum/float64(len(group)-1))
 			if err != nil {
-				return r, err
+				return r, stats, err
 			}
 			if c.Existing {
 				r.Existing = append(r.Existing, c)
@@ -337,5 +367,5 @@ func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
 			(*section)[i].Rank = i + 1
 		}
 	}
-	return r, nil
+	return r, stats, nil
 }

@@ -384,9 +384,16 @@ func audit(f *flag.FlagSet, args []string) error {
 		return err
 	}
 	sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
-	hits := append(compare(ts, nil), compare(ts, negatives)...)
+	intra := compare(ts, nil)
+	blocked := compare(ts, negatives)
+	hits := append(intra, blocked...)
 	if machine {
-		if err := emit(map[string]any{"overlap": len(hits), "matches": hits}); err != nil {
+		if err := emit(map[string]any{
+			"blocklist_overlap":    len(blocked),
+			"intra_target_overlap": len(intra),
+			"overlap":              len(hits),
+			"matches":              hits,
+		}); err != nil {
 			return err
 		}
 	} else {
@@ -394,12 +401,16 @@ func audit(f *flag.FlagSet, args []string) error {
 			fmt.Fprintf(os.Stderr, "%s: %q matches %q\n", h.Axis, h.Target, h.Other)
 		}
 	}
-	if len(hits) > 0 {
+	if len(blocked) > 0 || (sealing && len(intra) > 0) {
 		return overlap
 	}
 	if !sealing {
 		if !machine {
-			fmt.Println("overlap=0")
+			if len(intra) > 0 {
+				fmt.Printf("blocklist_overlap=0 intra_target_overlap=%d\n", len(intra))
+			} else {
+				fmt.Println("overlap=0")
+			}
 		}
 		return nil
 	}

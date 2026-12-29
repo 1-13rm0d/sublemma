@@ -68,6 +68,66 @@ func TestOverlap(t *testing.T) {
 	wantExit(t, 2, "check-leak", "-targets", a)
 }
 
+func TestCheckLeakCounts(t *testing.T) {
+	_, block := fixture(t, 1) // t000, theorem f0 : True, family f0, module M0
+	for _, tc := range []struct {
+		name, id, statement, family, prefix string
+		exit, blocked, intra                int
+	}{
+		{"clean", "c", "True", "gamma", "C", 0, 0, 0},
+		{"shared family", "c", "True", "alpha", "C", 0, 0, 1},
+		{"shared module", "c", "True", "gamma", "A", 0, 0, 1},
+		{"shared both", "c", "True", "alpha", "A", 0, 0, 2},
+		{"task_id", "t000", "True", "gamma", "C", 1, 1, 0},
+		{"statement_sha256", "c", "theorem /- note -/ f0 :   True := by", "gamma", "C", 1, 1, 0},
+		{"family", "c", "True", "f0", "C", 1, 1, 0},
+		{"module_prefix", "c", "True", "gamma", "M0", 1, 1, 0},
+		{"mixed", "t000", "theorem f0 : True", "alpha", "C", 1, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			second, err := json.Marshal(task{ID: tc.id, Statement: tc.statement, Family: tc.family, Prefix: tc.prefix})
+			if err != nil {
+				t.Fatal(err)
+			}
+			targets := put(t, dir+"/targets", candidate+"\n"+string(second))
+			args := []string{"check-leak", "-targets", targets, "-exclude-jsonl", block}
+			wantExit(t, tc.exit, args...)
+			out, err := os.Create(dir + "/report")
+			if err != nil {
+				t.Fatal(err)
+			}
+			func() {
+				prev := os.Stdout
+				os.Stdout = out
+				defer func() { os.Stdout = prev }()
+				wantExit(t, tc.exit, append(args, "-json")...)
+			}()
+			if err := out.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report struct {
+				Blocked *int  `json:"blocklist_overlap"`
+				Intra   *int  `json:"intra_target_overlap"`
+				Overlap int   `json:"overlap"`
+				Matches []hit `json:"matches"`
+			}
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatal(err)
+			}
+			if report.Blocked == nil || *report.Blocked != tc.blocked ||
+				report.Intra == nil || *report.Intra != tc.intra ||
+				report.Overlap != tc.blocked+tc.intra || len(report.Matches) != report.Overlap {
+				t.Fatalf("want blocklist=%d intra=%d, got %s", tc.blocked, tc.intra, data)
+			}
+		})
+	}
+}
+
 func fixture(t *testing.T, n int) (string, string) {
 	t.Helper()
 	dir := t.TempDir()

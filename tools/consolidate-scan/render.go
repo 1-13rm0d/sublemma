@@ -18,6 +18,8 @@ func render(out io.Writer, format string, r Report) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Consolidation Shortlist\n\n%d entries read · %d eligible · %d excluded · minimum similarity %g · top %d per section\n", r.Total, r.Eligible, r.Excluded, r.Threshold, r.Top)
+	fmt.Fprintf(&b, "\nMDL (lines) · header %d · per call %d · minimum gain %d\n", r.CHdr, r.CCall, r.MinGain)
+	fmt.Fprintf(&b, "\nRejected clusters · %d losses · %d ties · %d positive gains below threshold · %d lines of bloat prevented\n", r.RejectedBloatClusters, r.RejectedTieClusters, r.RejectedBelowThresholdClusters, r.PreventedBloatLines)
 	section := func(title string, cs []Cluster) {
 		fmt.Fprintf(&b, "\n## %s\n\n", title)
 		if len(cs) == 0 {

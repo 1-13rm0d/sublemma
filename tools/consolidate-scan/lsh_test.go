@@ -32,7 +32,7 @@ func planted(threshold float64) []candidate {
 			words[j] = fmt.Sprintf("T%d_%d", id, j)
 			constants[j] = fmt.Sprintf("C%d_%d", id, j)
 		}
-		rows[i] = prepare(CatalogEntry{Module: fmt.Sprintf("M%04d", i), DeclName: fmt.Sprintf("lemma%d", i), DeclKind: "lemma", TypeSignature: strings.Join(words, " "), ConstantsUsed: constants})
+		rows[i] = prepare(CatalogEntry{LineCount: 12, Module: fmt.Sprintf("M%04d", i), DeclName: fmt.Sprintf("lemma%d", i), DeclKind: "lemma", TypeSignature: strings.Join(words, " "), ConstantsUsed: constants})
 	}
 	return rows
 }
@@ -72,14 +72,14 @@ func TestAutoScanBoundary(t *testing.T) {
 	rows := make([]candidate, 256)
 	for i := range rows {
 		name := fmt.Sprint(i)
-		rows[i] = candidate{Member: Member{Root: name}, short: name}
+		rows[i] = candidate{Member: Member{LineCount: 12, Root: name}, short: name}
 	}
 	for _, tc := range []struct {
 		n         int
 		threshold float64
 		exact     bool
 	}{{255, .6, true}, {256, .6, false}, {256, .2, true}} {
-		_, s, err := rankWithStats(rows[:tc.n], tc.n, 10, tc.threshold, scanModeAuto)
+		_, s, err := rankWithStats(rows[:tc.n], tc.n, 10, tc.threshold, scanModeAuto, defaultMDL)
 		if err != nil || (s.candidatesChecked == s.totalPairs) != tc.exact {
 			t.Fatalf("%+v: %+v %v", tc, s, err)
 		}
@@ -89,11 +89,11 @@ func TestAutoScanBoundary(t *testing.T) {
 func TestExactBuckets(t *testing.T) {
 	for _, name := range []string{"aux", "", "copy"} {
 		rows := []candidate{
-			{Member: Member{Root: "A"}, short: name, constants: []string{"A", "B"}},
-			{Member: Member{Root: "B"}, short: name, constants: []string{"A", "C"}},
+			{Member: Member{LineCount: 12, Root: "A"}, short: name, constants: []string{"A", "B"}},
+			{Member: Member{LineCount: 12, Root: "B"}, short: name, constants: []string{"A", "C"}},
 		}
 		// J=1/3. Even with the name bonus the score stays below .42.
-		report, s, err := rankWithStats(rows, 2, 2, .42, scanModeLSH)
+		report, s, err := rankWithStats(rows, 2, 2, .42, scanModeLSH, defaultMDL)
 		if err != nil || s.candidatesChecked == 0 || len(report.New) != 0 {
 			t.Fatalf("%q: %+v %v", name, s, err)
 		}
@@ -113,8 +113,9 @@ func TestIndexedMatches(t *testing.T) {
 		{"constants", candidate{short: "a", constants: words}, candidate{short: "b", constants: words}, .45},
 	} {
 		tc.a.Root, tc.b.Root = "A", "B"
+		tc.a.LineCount, tc.b.LineCount = 12, 12
 		rows := []candidate{tc.a, tc.b}
-		report, s, err := rankWithStats(rows, 2, 2, tc.threshold, scanModeLSH)
+		report, s, err := rankWithStats(rows, 2, 2, tc.threshold, scanModeLSH, defaultMDL)
 		if err != nil || len(report.New) != 1 || s.candidatesChecked != 1 {
 			t.Fatalf("%s: %+v %v", tc.name, s, err)
 		}
@@ -124,7 +125,7 @@ func TestIndexedMatches(t *testing.T) {
 func TestRankLSHRecall(t *testing.T) {
 	for _, tau := range []float64{.6, .45} {
 		rows := planted(tau)
-		exact, base, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeExact)
+		exact, base, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeExact, defaultMDL)
 		if err != nil || len(exact.New) != 625 {
 			t.Fatalf("exact: %d clusters, %v", len(exact.New), err)
 		}
@@ -132,7 +133,7 @@ func TestRankLSHRecall(t *testing.T) {
 		for _, c := range exact.New {
 			want[c.ID] = c.Members
 		}
-		got, s, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeLSH)
+		got, s, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeLSH, defaultMDL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +156,7 @@ func benchmarkRank(b *testing.B, mode scanMode) {
 	var s scanStats
 	var err error
 	for b.Loop() {
-		_, s, err = rankWithStats(rows, len(rows), len(rows), .45, mode)
+		_, s, err = rankWithStats(rows, len(rows), len(rows), .45, mode, defaultMDL)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -171,7 +172,7 @@ func BenchmarkRankLSH2500(b *testing.B)   { benchmarkRank(b, scanModeLSH) }
 func TestDeterministicCandidates(t *testing.T) {
 	rows := make([]candidate, 7)
 	for i, root := range []string{"A", "B", "A", "", "C", "D", "E"} {
-		rows[i] = candidate{Member: Member{Root: root}, short: root, sig: "A B C D E F", tokens: strings.Fields("A B C D E F")}
+		rows[i] = candidate{Member: Member{LineCount: 12, Root: root}, short: root, sig: "A B C D E F", tokens: strings.Fields("A B C D E F")}
 	}
 	rows[6].short = rows[0].short
 	rows[5].tokens = rows[5].tokens[:5]
@@ -189,10 +190,10 @@ func TestDeterministicCandidates(t *testing.T) {
 
 func TestRejectBandHitsBelowThreshold(t *testing.T) {
 	rows := []candidate{
-		{Member: Member{Root: "A"}, short: "one", constants: []string{"Nat"}},
-		{Member: Member{Root: "B"}, short: "two", constants: []string{"Nat"}},
+		{Member: Member{LineCount: 12, Root: "A"}, short: "one", constants: []string{"Nat"}},
+		{Member: Member{LineCount: 12, Root: "B"}, short: "two", constants: []string{"Nat"}},
 	}
-	report, s, err := rankWithStats(rows, 2, 2, .6, scanModeLSH)
+	report, s, err := rankWithStats(rows, 2, 2, .6, scanModeLSH, defaultMDL)
 	if err != nil || s.candidatesChecked != 1 || len(report.New) != 0 {
 		t.Fatalf("stats %+v, report %+v, error %v", s, report, err)
 	}

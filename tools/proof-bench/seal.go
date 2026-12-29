@@ -242,6 +242,14 @@ type row struct {
 	Target   string `json:"target_decl"`
 }
 
+const statementHashRule = "expected SHA-256 of the canonicalized Lean statement (comments stripped, trailing ':=' / ':= by' removed, whitespace collapsed to single spaces)"
+
+var errStatementHashFormat = errors.New("statement_sha256 must be 64 lowercase hex characters, " + statementHashRule)
+
+func statementHashMismatch(got, expected string) error {
+	return fmt.Errorf("statement_sha256 mismatch (got %s, expected %s), %s", got, expected, statementHashRule)
+}
+
 func (r row) canonical() (task, error) {
 	t := r.task
 	t.ID = first(t.ID, r.Problem)
@@ -249,7 +257,10 @@ func (r row) canonical() (task, error) {
 	if t.ID == "" || r.Problem != "" && t.ID != r.Problem {
 		return task{}, errors.New("missing or ambiguous task ID or statement")
 	}
-	if t.Statement == "" && hexHash.MatchString(t.Hash) && first(t.Family) != "" && first(t.Prefix) != "" {
+	if t.Hash != "" && !hexHash.MatchString(t.Hash) {
+		return task{}, errStatementHashFormat
+	}
+	if t.Statement == "" && t.Hash != "" && first(t.Family) != "" && first(t.Prefix) != "" {
 		t.Family, t.Prefix = first(t.Family), first(t.Prefix)
 		return t, nil
 	}
@@ -265,7 +276,7 @@ func (r row) canonical() (task, error) {
 	}
 	h := digest(norm)
 	if t.Hash != "" && t.Hash != h {
-		return task{}, errors.New("statement hash mismatch")
+		return task{}, statementHashMismatch(t.Hash, h)
 	}
 	t.Hash = h
 	code := strip(t.Statement + "\n" + r.Failed + "\n" + r.Repaired)
@@ -305,11 +316,18 @@ func pinned(b []byte) (manifest, error) {
 		if m.SealMetadata != nil && len(m.SealMetadata.disallowed(t.Statement)) > 0 {
 			return m, errors.New("disallowed manifest import")
 		}
-		if first(t.ID) == "" || first(t.Prefix) == "" || first(t.Family) == "" || !hexHash.MatchString(t.Hash) || ids[t.ID] {
+		if !hexHash.MatchString(t.Hash) {
+			return m, errStatementHashFormat
+		}
+		if first(t.ID) == "" || first(t.Prefix) == "" || first(t.Family) == "" || ids[t.ID] {
 			return m, errors.New("invalid manifest task")
 		}
-		if norm := normalized(t.Statement); norm == "" || digest(norm) != t.Hash {
+		norm := normalized(t.Statement)
+		if norm == "" {
 			return m, errors.New("invalid statement")
+		}
+		if h := digest(norm); h != t.Hash {
+			return m, statementHashMismatch(t.Hash, h)
 		}
 		ids[t.ID] = true
 	}
@@ -396,7 +414,13 @@ func collect(paths []string) ([]task, error) {
 	return all, nil
 }
 
-func (t task) axes() [4]string { return [4]string{t.ID, t.Hash, t.Family, t.Prefix} }
+func (t task) axes() []string {
+	axes := []string{t.ID, t.Hash, t.Family, t.Prefix}
+	if strings.TrimSpace(t.Prefix) == "" {
+		return axes[:3]
+	}
+	return axes
+}
 
 type hit struct {
 	Axis   string `json:"axis"`

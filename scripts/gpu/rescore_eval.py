@@ -11,6 +11,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -100,6 +101,58 @@ def build_stub_source(task: dict) -> str:
     return stmt + " := by\n  sorry\n"
 
 
+_NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+_PART = re.compile(rf"({_NUMBER})(ms|s|m|h)")
+_SECONDS = {"ms": .001, "s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration_seconds(value) -> float:
+    """Parse positive seconds or a sequence of Go duration components."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            seconds = float(value)
+        except OverflowError as exc:
+            raise ValueError("duration overflow") from exc
+    elif isinstance(value, str):
+        if re.fullmatch(_NUMBER, value):
+            return parse_duration_seconds(float(value))
+        seconds = 0.0
+        pos = 0
+        while pos < len(value):
+            part = _PART.match(value, pos)
+            if not part:
+                raise ValueError(f"invalid duration: {value!r}")
+            seconds += float(part[1]) * _SECONDS[part[2]]
+            pos = part.end()
+    else:
+        raise ValueError(f"invalid duration: {value!r}")
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("duration must be finite and positive")
+    return seconds
+
+
+def derive_task_timeout_seconds(args: argparse.Namespace) -> float:
+    override = getattr(args, "task_timeout", None)
+    if override is not None:
+        timeout = parse_duration_seconds(override)
+    else:
+        t0 = parse_duration_seconds(args.t0_budget)
+        per_sample = parse_duration_seconds(args.tier1_timeout)
+        grace = max(60.0, parse_duration_seconds(args.lean_timeout))
+        try:
+            timeout = t0 + max(0, args.tier1_max_samples) * per_sample + grace
+        except OverflowError as exc:
+            raise ValueError("task timeout overflow") from exc
+    # subprocess uses poll() with a signed millisecond timeout on Linux.
+    if not math.isfinite(timeout) or timeout > 2_147_483:
+        raise ValueError("task timeout exceeds the subprocess limit")
+    return timeout
+
+
+def _output_text(output: bytes | str | None) -> str:
+    return output.decode(errors="replace") if isinstance(output, bytes) else output or ""
+
+
 def run_one_task(item: dict, args: argparse.Namespace, work_dir: str, is_slice_a: bool) -> dict:
     tid = item["task_id"]
     tc = item.get("toolchain", "leanprover/lean4:v4.35.0-rc2")
@@ -142,35 +195,46 @@ def run_one_task(item: dict, args: argparse.Namespace, work_dir: str, is_slice_a
     if item.get("decl"):
         cmd.extend(["-decl", item["decl"]])
 
+    timeout = derive_task_timeout_seconds(args)
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        stdout, stderr, rc = _output_text(exc.stdout), _output_text(exc.stderr), None
     wall_ms = int((time.monotonic() - t0) * 1000)
 
     ladder_json = None
-    if proc.stdout.strip():
+    if stdout.strip():
         try:
-            ladder_json = json.loads(proc.stdout.strip().splitlines()[-1])
-        except Exception:
-            ladder_json = None
+            result = json.loads(stdout.strip().splitlines()[-1])
+            if isinstance(result, dict):
+                ladder_json = result
+        except json.JSONDecodeError:
+            pass
 
     bc_rows = []
     if os.path.exists(bc_path):
-        with open(bc_path, encoding="utf-8") as f:
+        with open(bc_path, "rb") as f:
             for line in f:
                 line = line.strip()
                 if line:
                     try:
-                        bc_rows.append(json.loads(line))
-                    except Exception:
+                        row = json.loads(line)
+                        if isinstance(row, dict):
+                            bc_rows.append(row)
+                    except (UnicodeDecodeError, json.JSONDecodeError):
                         pass
 
     return {
         "item": item,
-        "rc": proc.returncode,
+        "rc": rc,
+        "timed_out": rc is None,
+        "timeout_sec": timeout,
         "wall_ms": wall_ms,
         "ladder": ladder_json,
         "breadcrumbs": bc_rows,
-        "stderr": (proc.stderr or "")[-400:],
+        "stderr": stderr[-400:],
     }
 
 
@@ -276,26 +340,29 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
             if isinstance(cand_hash, str) and len(cand_hash) == 64:
                 rec["candidate_sha256"] = cand_hash
             attempts.append(rec)
-    else:
-        err_classes["harness_error"] += 1
+    timed_out = res.get("timed_out") is True
+    if not attempts or (timed_out and not any(a["certify_ok"] for a in attempts)):
+        error = "timeout" if timed_out else "harness_error"
+        err_classes[error] += 1
+        recorded_ms = sum(a["wall_ms"] for a in attempts)
         attempts.append({
             "task_id": tid,
             "toolchain": tc,
             "tier": "tier1",
-            "shot_idx": 1,
+            "shot_idx": max((a["shot_idx"] for a in attempts), default=0) + 1,
             "apply_ok": False,
             "check_ok": False,
             "certify_ok": False,
             "axioms": [],
             "forbidden_constants_ok": True,
-            "wall_ms": res["wall_ms"],
+            "wall_ms": max(0, res["wall_ms"] - recorded_ms),
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "gpu_energy_wh": 0.0,
             "cpu_energy_wh": 0.0,
             "api_cost_usd": 0.0,
             "model": args.model_name,
-            "error_class": "harness_error",
+            "error_class": error,
         })
 
     meta = {
@@ -479,7 +546,12 @@ def run_slice(label: str, items: list[dict], args: argparse.Namespace, out_dir: 
     return summary
 
 
-def main():
+def _ladder_duration(value: str) -> str:
+    parse_duration_seconds(value)
+    return value + "s" if re.fullmatch(_NUMBER, value) else value
+
+
+def build_parser():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-name", required=True)
     ap.add_argument("--out-dir", required=True)
@@ -499,13 +571,23 @@ def main():
     ap.add_argument("--workers", type=int, default=8, help="Concurrent ladder tasks (default 8 for vLLM)")
     ap.add_argument("--gpu-watts", type=float, default=72.0)
     ap.add_argument("--cpu-watts", type=float, default=35.0)
-    ap.add_argument("--lean-timeout", default="45s")
+    ap.add_argument("--lean-timeout", type=_ladder_duration, default="45s")
     ap.add_argument("--tier1-max-tokens", type=int, default=512)
     ap.add_argument("--tier1-max-samples", type=int, default=4)
     ap.add_argument("--tier1-temp-schedule", default="0.0,0.6,0.85,1.0")
-    ap.add_argument("--tier1-timeout", default="180s")
-    ap.add_argument("--t0-budget", default="30s")
+    ap.add_argument("--tier1-timeout", type=_ladder_duration, default="180s")
+    ap.add_argument("--t0-budget", type=_ladder_duration, default="30s")
+    ap.add_argument("--task-timeout", help="Override per-task wall timeout (seconds or duration, e.g. 15m)")
+    return ap
+
+
+def main():
+    ap = build_parser()
     args = ap.parse_args()
+    try:
+        derive_task_timeout_seconds(args)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     with open(args.manifest_v2, encoding="utf-8") as f:
         m2 = json.load(f)

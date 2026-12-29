@@ -255,6 +255,17 @@
       "invoke_template": "go run ./gf2-rabin-cert -spec {spec}"
     },
     {
+      "name": "groebner-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "proof_complexity",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["groebner", "ideal membership", "boolean", "cnf"],
+      "lean_constants": [],
+      "invoke_template": "go run ./groebner-cert verify -in {spec}"
+    },
+    {
       "name": "interval-horner-cert",
       "lang": "go",
       "role": "certifier",

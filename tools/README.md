@@ -25,6 +25,7 @@
 | [finite-enum](finite-enum/) | Go | Bounded exact finite-domain quantifier enumeration, witness/counterexample search, block-design incidence verification, and Lean 4 Core `decide +kernel` emission. |
 | [fourier-cert](fourier-cert/) | Go | Exact cyclotomic (`Q[zeta_m]`) finite abelian group Fourier/Walsh-Hadamard Parseval, convolution, coset restriction, and `F_3^n` cap-set certifier with bare-`Init` Lean 4 emission. |
 | [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
+| [groebner-cert](groebner-cert/) | Go | Certify ideal membership, non-membership and Boolean SAT or UNSAT over exact fields and convert Gröbner bases with FGLM. |
 | [interval-horner-cert](interval-horner-cert/) | Go | Exact dyadic interval and adaptive integer Horner branch-and-bound certifier with chunked bare-`Init` Lean 4 `decide +kernel` emission. |
 | [ldlt-sos-cert](ldlt-sos-cert/) | Go | Exact rational quadratic and Schur split nonnegativity certifier with rational counterexamples and bare-`Init` Lean checks of weighted squares. |
 | [lrat-pack](lrat-pack/) | Go | Convert a DIMACS formula and ASCII RUP-only LRAT proof into Lean checker declarations. |

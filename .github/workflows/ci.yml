@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: sublemma-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   hygiene:
     runs-on: ubuntu-latest
@@ -51,18 +55,79 @@ jobs:
             ' < "$file" || fail 'Lean hygiene failed'
           done
 
-  go-tests:
+  go-scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      run_go: ${{ steps.plan.outputs.run_go }}
+      mode: ${{ steps.plan.outputs.mode }}
+      shard_count: ${{ steps.plan.outputs.shard_count }}
+      shards: ${{ steps.plan.outputs.shards }}
+      reason: ${{ steps.plan.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: tools/go.mod
           cache: false
+      - name: Test Go CI scope
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 .github/scripts/go-ci-scope.py --plan
+
+  go-test-shard:
+    needs: [go-scope]
+    if: ${{ needs.go-scope.outputs.run_go == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.go-scope.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - id: shard-scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PLAN_REASON: ${{ needs.go-scope.outputs.reason }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.go-scope.outputs.shard_count }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/go-ci-scope.py --shard-index "$SHARD_INDEX" --shard-count "$SHARD_COUNT"
+      - id: go-env
+        if: steps.shard-scope.outputs.packages != '[]'
+        working-directory: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(go env GOVERSION)
+          cache=$(go env GOCACHE)
+          printf 'version=%s\ncache=%s\n' "$version" "$cache" >> "$GITHUB_OUTPUT"
+      - name: Cache Go build artifacts
+        if: steps.shard-scope.outputs.packages != '[]'
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.go-env.outputs.cache }}
+          key: go-build-cache-v1-${{ runner.os }}-${{ steps.go-env.outputs.version }}-${{ hashFiles('tools/go.mod', 'tools/go.sum') }}-shard${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            go-build-cache-v1-${{ runner.os }}-${{ steps.go-env.outputs.version }}-${{ hashFiles('tools/go.mod', 'tools/go.sum') }}-shard${{ matrix.shard }}-
+            go-build-cache-v1-${{ runner.os }}-${{ steps.go-env.outputs.version }}-${{ hashFiles('tools/go.mod', 'tools/go.sum') }}-
       - name: Resolve pinned Lean 4 toolchain
+        if: steps.shard-scope.outputs.packages != '[]' && steps.shard-scope.outputs.need_lean == 'true'
         id: lean-toolchain
         shell: bash
         run: |
@@ -81,13 +146,14 @@ jobs:
           ver="${tag#v}"
           printf 'tag=%s\nver=%s\n' "$tag" "$ver" >> "$GITHUB_OUTPUT"
       - name: Cache bare-Init Lean 4 toolchain
+        if: steps.shard-scope.outputs.packages != '[]' && steps.shard-scope.outputs.need_lean == 'true'
         id: lean-cache
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lean-core
           key: lean-core-linux-x86_64-${{ steps.lean-toolchain.outputs.tag }}
       - name: Install bare-Init Lean 4 toolchain
-        if: steps.lean-cache.outputs.cache-hit != 'true'
+        if: steps.shard-scope.outputs.packages != '[]' && steps.shard-scope.outputs.need_lean == 'true' && steps.lean-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           LEAN_TAG: ${{ steps.lean-toolchain.outputs.tag }}
@@ -104,6 +170,7 @@ jobs:
           tar --zstd -xf "$archive" -C "$dest" --strip-components=1
           rm -f -- "$archive"
       - name: Expose bare-Init Lean 4 binary
+        if: steps.shard-scope.outputs.packages != '[]' && steps.shard-scope.outputs.need_lean == 'true'
         shell: bash
         env:
           LEAN_VER: ${{ steps.lean-toolchain.outputs.ver }}
@@ -120,7 +187,46 @@ jobs:
           printf '%s\n' "${RUNNER_TEMP}/lean-core/bin" >> "$GITHUB_PATH"
           printf 'SUBLEMMA_LEAN_BIN=%s\n' "$lean_bin" >> "$GITHUB_ENV"
       - name: Run Go tests
+        if: steps.shard-scope.outputs.packages != '[]'
         working-directory: tools
+        shell: python
         env:
-          SUBLEMMA_REQUIRE_LEAN_CORE: "1"
-        run: go test -race -count=1 ./...
+          PACKAGES: ${{ steps.shard-scope.outputs.packages }}
+          NEED_LEAN: ${{ steps.shard-scope.outputs.need_lean }}
+        run: |
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          packages = json.loads(os.environ["PACKAGES"])
+          if not isinstance(packages, list) or not packages:
+              raise SystemExit("Expected a nonempty package list")
+          for pkg in packages:
+              if pkg == "./...":
+                  continue
+              if not isinstance(pkg, str) or not re.fullmatch(r"\./[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", pkg):
+                  raise SystemExit("Invalid package argument")
+              if not Path(pkg).is_dir() or Path(pkg).resolve() != Path.cwd().resolve() / pkg:
+                  raise SystemExit("Invalid package directory")
+          if os.environ["NEED_LEAN"] not in ("true", "false"):
+              raise SystemExit("Invalid Lean requirement")
+          if os.environ["NEED_LEAN"] == "true":
+              os.environ["SUBLEMMA_REQUIRE_LEAN_CORE"] = "1"
+          subprocess.run(["go", "test", "-race", "-count=1", *packages], check=True)
+
+  go-tests:
+    needs: [go-scope, go-test-shard]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require successful shards or an explicit PR skip
+        shell: bash
+        env:
+          SCOPE: ${{ needs.go-scope.result }}
+          SHARDS: ${{ needs.go-test-shard.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_GO: ${{ needs.go-scope.outputs.run_go }}
+        run: |
+          set -euo pipefail
+          [[ $SCOPE == success ]]
+          [[ $SHARDS == success || ( $EVENT_NAME == pull_request && $RUN_GO == false && $SHARDS == skipped ) ]]

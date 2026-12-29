@@ -283,7 +283,7 @@
       "domain": "real_analysis",
       "verify_mode": "lean_core",
       "input_format": "json_spec",
-      "keywords": ["ldlt", "sum of squares", "sos", "quadratic", "schur complement", "positive semidefinite", "sturm"],
+      "keywords": ["ldlt", "sum of squares", "sos", "quadratic", "schur complement", "positive semidefinite", "sturm", "gram repair", "frobenius margin"],
       "lean_constants": ["checkLDLT", "weightedSOS", "IsSumSq", "mvPoly_quad_nonneg_of_ldlt", "mvPoly_schur_split_univariate_quad"],
       "invoke_template": "go run ./ldlt-sos-cert -spec {spec}"
     },

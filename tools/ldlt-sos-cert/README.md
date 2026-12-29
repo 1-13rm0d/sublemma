@@ -61,3 +61,61 @@ kernel resources.
 Run `SUBLEMMA_REQUIRE_LEAN_CORE=1 go test ./ldlt-sos-cert` from `tools/`
 with `SUBLEMMA_LEAN_BIN` pointing to the pinned Lean executable to check
 the generated files and tamper controls.
+
+## Repair a numerical Gram matrix
+
+Use `ldlt-sos-cert repair -spec FILE|-` with optional `-format json|text`.
+For example, this repairs a Gram matrix for `2x⁴ + (13/4)x²y² + 4y⁴`.
+
+```sh
+../build/ldlt-sos-cert repair -spec - <<'JSON'
+{"monomials":[[2,0],[1,1],[0,2]],
+ "poly":[{"exp":[4,0],"coeff":"2"},{"exp":[2,2],"coeff":"13/4"},{"exp":[0,4],"coeff":"4"}],
+ "approx_gram":[["2.0","0","0"],["0","3","0"],["0","0","4"]],
+ "margin_delta":"1/2"}
+JSON
+```
+
+The same strict 4 MiB JSON limit applies. Keys are case-sensitive.
+Repair also accepts finite decimal strings such as `"-1.25"` and `"0.005"`
+within the 256-character rational limit. Both sides of the decimal point
+need digits. Exponent notation and whitespace are invalid.
+
+* `monomials` lists the basis z in matrix order. Supply 1–256 distinct
+  exponent vectors of equal length (1–256), with entries from 0 through 256.
+* `poly` contains one or more terms with unique `exp` vectors and string
+  `coeff` values. Each vector must sum two basis vectors, possibly equal.
+  Omitted coefficients are zero.
+* `approx_gram` is a symmetric square matrix of strings, one row per basis
+  element. All arithmetic uses exact integers and rationals.
+* Optional `precision_bits` is an integer from 0 through 256. Positive B
+  rounds entries to multiples of 2⁻ᴮ, with ties toward positive infinity.
+  Zero or omission skips rounding unless a margin is supplied.
+* Optional `margin_delta` is a positive string giving a proposed lower
+  eigenvalue bound δ₀. The initial coefficient residual norm ρ must be
+  strictly below δ₀. Automatic rounding chooses the smallest B ≥ 0 with
+  2m·2⁻ᴮ ≤ δ₀ − ρ for basis size m, including integer rounding at B = 0.
+  The example gives ρ = 1/4 and B = 5.
+
+The repair distributes each coefficient discrepancy equally across all
+ordered pairs producing that exponent. JSON reports the resulting matrix
+`repaired_gram`, resolved `precision_bits` and squared Frobenius norm
+`residual_frob_sq` of this correction alone. Go checks the polynomial
+identity and correction norm. After rounding it checks each denominator
+against m·Dₚ·2ᴮ, where Dₚ is the LCM of the polynomial denominators.
+With a margin, the correction norm must be at most δ₀ − m·2⁻⁽ᴮ⁺¹⁾,
+which must be positive.
+
+Exit 0 (`PSD_CERTIFIED`) requires exact diagonal-pivoted LDLᵀ verification
+of the repaired matrix and expansion of the weighted squares back to the
+input polynomial. The zero-based `perm` orders both matrix axes for
+`l_matrix * diag(diag) * transpose(l_matrix)`. Each `sos_terms` entry
+gives a positive `weight` multiplying the square of its sparse `terms`.
+Text output summarizes the result. Repair checks the final PSD property
+directly in Go. It neither verifies the proposed initial eigenvalue bound
+nor emits Lean code.
+
+Exit 1 reports `MARGIN_VIOLATION` (including automatic precision above
+256), `NEGATIVE_DIAGONAL_PIVOT` or `NONZERO_OFFDIAG_WITH_ZERO_DIAG`.
+Failure leaves polynomial nonnegativity undecided. Exit 2 reports invalid
+input, I/O errors or failed internal identity checks on stderr.

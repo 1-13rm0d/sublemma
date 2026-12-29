@@ -12,6 +12,9 @@ import (
 )
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "repair" {
+		return runRepair(args[1:], stdin, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("ldlt-sos-cert", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 

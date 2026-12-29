@@ -83,6 +83,7 @@ func testSpec(t *testing.T) (*K, *Spec) {
 // template; LoadCert + SpecFromCert recovers the spec; structural lemmas and
 // every table / subT / special zk replay to their claimed value in Go.
 func TestEmitSynthRoundTrip(t *testing.T) {
+	t.Parallel()
 	_, sp := testSpec(t)
 	for _, hexD := range []int{0, 20} {
 		s, err := Emit(synthTemplate, sp, EmitOpts{HexDigits: hexD})
@@ -145,6 +146,7 @@ func TestEmitSynthRoundTrip(t *testing.T) {
 // TestEmitNegativeControl: inflating one emitted table bound makes its okU zk
 // replay false.
 func TestEmitNegativeControl(t *testing.T) {
+	t.Parallel()
 	_, sp := testSpec(t)
 	for ci := range sp.Chunks {
 		if len(sp.Chunks[ci].Rows) > 0 {
@@ -184,6 +186,7 @@ func TestEmitNegativeControl(t *testing.T) {
 }
 
 func TestEmitFailClosed(t *testing.T) {
+	t.Parallel()
 	_, sp := testSpec(t)
 	if _, err := Emit(synthTemplate, sp, EmitOpts{HexDigits: -1}); err == nil {
 		t.Errorf("negative hex digits accepted")
@@ -245,6 +248,7 @@ func TestEmitFailClosed(t *testing.T) {
 }
 
 func TestMakeTemplateFailClosed(t *testing.T) {
+	t.Parallel()
 	for name, src := range map[string]string{
 		"empty":     "",
 		"noNs":      "def f (x : Fin 10 → Bool) : Bool := (x 0 && x 1)\n",
@@ -259,6 +263,7 @@ func TestMakeTemplateFailClosed(t *testing.T) {
 }
 
 func TestCheckEmittedFailClosed(t *testing.T) {
+	t.Parallel()
 	ok := "import PEqualNP.Defs\nnamespace PEqualNP.Outside.L_X\ndef a : Nat := 1\nend PEqualNP.Outside.L_X\n\ntheorem PEqualNP.Outside.L_X : True :=\n  trivial\n"
 	if err := CheckEmitted(ok); err != nil {
 		t.Fatal(err)
@@ -302,6 +307,7 @@ func TestCheckEmittedFailClosed(t *testing.T) {
 // byte for byte from its extracted spec (decimal mode), and the hex-mode
 // emission under a new unit name replays zk0..zk9 true in Go.
 func TestEnvExemplarTemplate(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("PNP_GENB_EXEMPLAR_DIR")
 	if dir == "" {
 		t.Skip("set PNP_GENB_EXEMPLAR_DIR to pequalnp-proofs/lean/PEqualNP/Outside to check the merged exemplars")

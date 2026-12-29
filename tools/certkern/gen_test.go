@@ -27,6 +27,7 @@ func kernel342(t *testing.T) *K {
 
 // TestMixedSpace: 3^10 restriction space, one-step refinements, refinement order.
 func TestMixedSpace(t *testing.T) {
+	t.Parallel()
 	tot := 0
 	binom := []int{1, 10, 45, 120, 210, 252, 210, 120, 45, 10, 1}
 	for p := 0; p <= 10; p++ {
@@ -65,6 +66,7 @@ func TestMixedSpace(t *testing.T) {
 // TestKzMixed: Mz of a mixed restriction contains Mz of every refinement
 // (so pOk's Mz e ⊆ Mz Z holds for every one-step hint).
 func TestKzMixed(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	for _, z := range []int64{4, 4 | 1<<17, 1 | 2 | 1<<15, 1<<10 | 1<<11} {
 		for _, r := range OneStep(z) {
@@ -77,6 +79,7 @@ func TestKzMixed(t *testing.T) {
 }
 
 func TestParseEdgesAndFreeFailClosed(t *testing.T) {
+	t.Parallel()
 	es, err := ParseEdgeList("0-1 0-6 1-8 2-7 2-9 3-6 3-9 4-7 4-8 5-8 5-9 6-7 8-9")
 	if err != nil || len(es) != 13 {
 		t.Fatalf("ParseEdgeList: %v %v", es, err)
@@ -113,6 +116,7 @@ func TestParseEdgesAndFreeFailClosed(t *testing.T) {
 }
 
 func TestTableReadFailClosed(t *testing.T) {
+	t.Parallel()
 	good := "# comment\n\n7 3 0.010 -\n3 2 0.001 7\n"
 	tb, err := ReadTable(strings.NewReader(good))
 	if err != nil {
@@ -173,6 +177,7 @@ type failWriter struct{}
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 func TestTablePutReportsWriteError(t *testing.T) {
+	t.Parallel()
 	tb := NewTable()
 	tb.AppendTo(failWriter{})
 	if err := tb.Put(&Entry{Z: 7, L: 1}); err == nil || tb.Err() == nil {
@@ -181,6 +186,7 @@ func TestTablePutReportsWriteError(t *testing.T) {
 }
 
 func TestRankHints(t *testing.T) {
+	t.Parallel()
 	Q := []Pair{{Z: 1 | 2, L: 5}, {Z: 1 << 10, L: 5}, {Z: 1, L: 5}, {Z: 4, L: 7}, {Z: 2, L: 5}}
 	got := RankHints(Q)
 	want := []int64{4, 1, 2, 1 << 10, 3}
@@ -195,6 +201,7 @@ func TestRankHints(t *testing.T) {
 }
 
 func TestBuildLevelsOptsFailClosed(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	tb := NewTable()
 	for name, o := range map[string]LevelOpts{
@@ -239,6 +246,7 @@ func buildSubTable(t *testing.T, k *K, zb int64) *Table {
 // TestBuildLevelsAndTarget: the sub-table under x0..x3 = 1 proves bound 8 for
 // Z = 0xf from its one-step hints; bound 9 is refuted (negative control).
 func TestBuildLevelsAndTarget(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	tb := buildSubTable(t, k, 0xf)
 	pl, err := k.ProveTarget(tb, TargetOpts{Z: 0xf, L: 8, Cap: 16, Extra: 1, PieceNodes: 100, Workers: 4})
@@ -263,6 +271,7 @@ func TestBuildLevelsAndTarget(t *testing.T) {
 // are split into mFull H-mask partitions; every piece is false and cvT holds,
 // and the plan is deterministic in node counts.
 func TestTargetSplitsHeavyT(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	o := TargetOpts{Z: 0x18, L: 12, Q: []Pair{}, Extra: 1, PieceNodes: 200, Workers: 4}
 	pl, err := k.ProveTarget(NewTable(), o)
@@ -304,6 +313,7 @@ func TestTargetSplitsHeavyT(t *testing.T) {
 }
 
 func TestTargetOptsAndPlanFailClosed(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	tb := NewTable()
 	base := TargetOpts{Z: 0xf, L: 8, Cap: 1, Extra: 1, PieceNodes: 1, Workers: 1}
@@ -374,6 +384,7 @@ func rootPlanFor(Q []Pair) *Plan {
 }
 
 func TestAssembleSpecMinimisesClosure(t *testing.T) {
+	t.Parallel()
 	k := kernel342(t)
 	tb := buildSubTable(t, k, 0xf)
 	pl, err := k.ProveTarget(tb, TargetOpts{Z: 0xf, L: 8, Cap: 16, Extra: 2, PieceNodes: 100, Workers: 4})
@@ -453,6 +464,7 @@ func TestAssembleSpecMinimisesClosure(t *testing.T) {
 }
 
 func TestSelectFree64AndAutoPlan(t *testing.T) {
+	t.Parallel()
 	g := ParseGraph(edges342)
 	for _, strat := range []string{"", "low-weight", "edge-diverse", "uniform", "ascending"} {
 		f1, err := SelectFree64(g, strat, 42)

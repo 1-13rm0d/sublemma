@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"math/big"
 	"os/exec"
 	"strings"
@@ -19,6 +20,7 @@ func mustSearchFactorPair(t *testing.T, n uint64, opts FactorPairSearchOptions) 
 }
 
 func TestSquareFactorPairProjectionThrough4096CrossCheck(t *testing.T) {
+	t.Parallel()
 	// Known A282161 initial values a(1..12) from OEIS A282161.
 	wantFirst12 := []int{1, 3, 2, 2, 5, 4, 2, 2, 4, 6, 4, 3}
 	// Expected a(n) = 1 values <= 4096: 16^k * m for m in {1, 23, 28, 79, 119, 191, 223, 263, 463, 703, 860, 1052}.
@@ -33,8 +35,7 @@ func TestSquareFactorPairProjectionThrough4096CrossCheck(t *testing.T) {
 		263: true, 463: true, 703: true, 860: true, 1052: true,
 	}
 
-	gotOneWitness := map[uint64]bool{}
-	for n := uint64(1); n <= 4096; n++ {
+	check := func(t *testing.T, n uint64) {
 		rec := mustSearchFactorPair(t, n, FactorPairSearchOptions{})
 		if rec.Outcome != OutcomeFullDomainExhausted {
 			t.Fatalf("n=%d: expected full_domain_exhausted, got %s", n, rec.Outcome)
@@ -57,22 +58,25 @@ func TestSquareFactorPairProjectionThrough4096CrossCheck(t *testing.T) {
 		if len(rec.Witnesses) == 0 {
 			t.Fatalf("n=%d: expected at least 1 witness", n)
 		}
-		if len(rec.Witnesses) == 1 {
-			gotOneWitness[n] = true
+		if got := len(rec.Witnesses) == 1; got != wantOneWitness[n] {
+			t.Fatalf("n=%d: one witness = %t, want %t", n, got, wantOneWitness[n])
 		}
 	}
 
-	if len(gotOneWitness) != len(wantOneWitness) {
-		t.Fatalf("one-witness set size through 4096: got %d (%v), want %d (%v)", len(gotOneWitness), gotOneWitness, len(wantOneWitness), wantOneWitness)
-	}
-	for n := range wantOneWitness {
-		if !gotOneWitness[n] {
-			t.Fatalf("missing expected one-witness n=%d", n)
-		}
+	// Batch inputs to amortize subtest overhead while distributing the larger cases.
+	const batch = 256
+	for first := uint64(1); first <= 4096; first += batch {
+		t.Run(fmt.Sprintf("%d-%d", first, first+batch-1), func(t *testing.T) {
+			t.Parallel()
+			for n := first; n < first+batch; n++ {
+				check(t, n)
+			}
+		})
 	}
 }
 
 func TestSquareFactorPair21695ControlsAndRejection(t *testing.T) {
+	t.Parallel()
 	rec := mustSearchFactorPair(t, 21695, FactorPairSearchOptions{})
 	if rec.Outcome != OutcomeFullDomainExhausted {
 		t.Fatalf("n=21695: expected full_domain_exhausted, got %s", rec.Outcome)
@@ -150,6 +154,7 @@ func TestSquareFactorPair21695ControlsAndRejection(t *testing.T) {
 }
 
 func TestSquareFactorPair10730903DistinctOutcomes(t *testing.T) {
+	t.Parallel()
 	const n = uint64(10730903)
 
 	// 1. Bounded slice x <= 81 -> exactly 1 witness, OutcomeBoundedSliceExhausted.
@@ -226,6 +231,7 @@ func TestSquareFactorPair10730903DistinctOutcomes(t *testing.T) {
 }
 
 func TestSquareFactorPairLargeNAndReceiptFailClosed(t *testing.T) {
+	t.Parallel()
 	// 0. n == 0 must fail closed instead of returning an unverifiable receipt.
 	if _, err := SearchSquarePlusSquareFactorPair(0, FactorPairSearchOptions{}); err == nil {
 		t.Fatalf("expected SearchSquarePlusSquareFactorPair(0) to return an error")
@@ -398,6 +404,7 @@ func TestSquareFactorPairLargeNAndReceiptFailClosed(t *testing.T) {
 	}
 	for _, tc := range badReceipts {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if err := VerifyFactorPairReceipt(tc.rec); err == nil {
 				t.Fatalf("%s: expected VerifyFactorPairReceipt to fail closed", tc.name)
 			}
@@ -406,6 +413,7 @@ func TestSquareFactorPairLargeNAndReceiptFailClosed(t *testing.T) {
 }
 
 func TestEmitSquareFactorPairLeanAndOptionalKernelCheck(t *testing.T) {
+	t.Parallel()
 	oneRec := mustSearchFactorPair(t, 1, FactorPairSearchOptions{})
 	twoRec := mustSearchFactorPair(t, 21695, FactorPairSearchOptions{})
 	// Restrict twoRec to the two canonical q=733 control witnesses for the tiny Lean fixture.
@@ -468,6 +476,7 @@ func TestEmitSquareFactorPairLeanAndOptionalKernelCheck(t *testing.T) {
 }
 
 func TestNormPairRejectionCriteria(t *testing.T) {
+	t.Parallel()
 	scratchM := new(big.Int)
 	scratchRem := new(big.Int)
 	scratchP := new(big.Int)
@@ -549,6 +558,7 @@ func TestNormPairRejectionCriteria(t *testing.T) {
 }
 
 func TestFactorPairSkipReceiptCompatibility(t *testing.T) {
+	t.Parallel()
 	const n uint64 = 10730903
 
 	// First pair (r=1, d=7, M=53654461) rejects with W=3275.

@@ -9,6 +9,7 @@ import (
 )
 
 func TestReferenceLemmaGValues(t *testing.T) {
+	t.Parallel()
 	b0s := []int{500000, 1000000, 2000000, 3000000, 4000000}
 	rep, err := runSweep(35, 80, b0s, 2000)
 	if err != nil {
@@ -55,6 +56,7 @@ func TestReferenceLemmaGValues(t *testing.T) {
 }
 
 func TestBigLogAccuracy(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"0.1", "0.5", "1", "2", "10", "1e12"} {
 		z := parseBF(s)
 		got, err := bigLog(z)
@@ -74,6 +76,7 @@ func TestBigLogAccuracy(t *testing.T) {
 }
 
 func TestCLIValidationAndSweep(t *testing.T) {
+	t.Parallel()
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"-sweep-k", "30,35", "-b0", "1000000", "-steps", "40", "-lemma-b-trials", "50"}, &out, &errBuf); code != 0 {
 		t.Fatalf("sweep failed (%d): %s", code, errBuf.String())
@@ -84,12 +87,6 @@ func TestCLIValidationAndSweep(t *testing.T) {
 	}
 	if len(rep.Results) != 2 || rep.Results[0].K != 30 || rep.Results[1].K != 35 {
 		t.Fatalf("unexpected sweep results: %+v", rep.Results)
-	}
-
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"-k", "35", "-b0", "1000000", "-steps", "40", "-lemma-b-trials", "50", "-format", "markdown"}, &out, &errBuf); code != 0 {
-		t.Fatalf("markdown failed (%d): %s", code, errBuf.String())
 	}
 
 	for _, bad := range [][]string{
@@ -141,5 +138,13 @@ func TestCLIValidationAndSweep(t *testing.T) {
 				t.Errorf("t=%g q=%g: interval box=%g < point=%g", tVal, q, ivBox, ptBox)
 			}
 		}
+	}
+}
+
+func TestCLIMarkdown(t *testing.T) {
+	t.Parallel()
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"-k", "35", "-b0", "1000000", "-steps", "40", "-lemma-b-trials", "50", "-format", "markdown"}, &out, &errBuf); code != 0 {
+		t.Fatalf("markdown failed (%d): %s", code, errBuf.String())
 	}
 }

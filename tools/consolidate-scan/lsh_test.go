@@ -38,6 +38,7 @@ func planted(threshold float64) []candidate {
 }
 
 func TestScanModeCLI(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"auto", "exact", "lsh", "", "LSH", "unknown"} {
 		err := run([]string{"--scan-mode=" + mode}, strings.NewReader(""), io.Discard, io.Discard)
 		valid := mode == "auto" || mode == "exact" || mode == "lsh"
@@ -48,6 +49,7 @@ func TestScanModeCLI(t *testing.T) {
 }
 
 func TestLSHParams(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		threshold float64
 		b, r      int
@@ -69,6 +71,7 @@ func TestLSHParams(t *testing.T) {
 }
 
 func TestAutoScanBoundary(t *testing.T) {
+	t.Parallel()
 	rows := make([]candidate, 256)
 	for i := range rows {
 		name := fmt.Sprint(i)
@@ -87,6 +90,7 @@ func TestAutoScanBoundary(t *testing.T) {
 }
 
 func TestExactBuckets(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"aux", "", "copy"} {
 		rows := []candidate{
 			{Member: Member{LineCount: 12, Root: "A"}, short: name, constants: []string{"A", "B"}},
@@ -101,6 +105,7 @@ func TestExactBuckets(t *testing.T) {
 }
 
 func TestIndexedMatches(t *testing.T) {
+	t.Parallel()
 	words := strings.Fields("A B C D E F")
 	for _, tc := range []struct {
 		name      string
@@ -123,31 +128,35 @@ func TestIndexedMatches(t *testing.T) {
 }
 
 func TestRankLSHRecall(t *testing.T) {
+	t.Parallel()
 	for _, tau := range []float64{.6, .45} {
-		rows := planted(tau)
-		exact, base, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeExact, defaultMDL)
-		if err != nil || len(exact.New) != 625 {
-			t.Fatalf("exact: %d clusters, %v", len(exact.New), err)
-		}
-		want := map[string][]Member{}
-		for _, c := range exact.New {
-			want[c.ID] = c.Members
-		}
-		got, s, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeLSH, defaultMDL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, c := range got.New {
-			if !reflect.DeepEqual(want[c.ID], c.Members) {
-				t.Fatalf("%g: unexpected cluster %+v", tau, c)
+		t.Run(fmt.Sprintf("tau=%.2f", tau), func(t *testing.T) {
+			t.Parallel()
+			rows := planted(tau)
+			exact, base, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeExact, defaultMDL)
+			if err != nil || len(exact.New) != 625 {
+				t.Fatalf("exact: %d clusters, %v", len(exact.New), err)
 			}
-			delete(want, c.ID)
-		}
-		recall := float64(len(got.New)) / float64(len(exact.New))
-		t.Logf("threshold %.2f: %d/%d, %d vs %d checks", tau, len(got.New), len(exact.New), s.candidatesChecked, base.candidatesChecked)
-		if recall < .95 || s.candidatesChecked*100 >= base.candidatesChecked {
-			t.Fatalf("%g: recall %g, stats %+v", tau, recall, s)
-		}
+			want := map[string][]Member{}
+			for _, c := range exact.New {
+				want[c.ID] = c.Members
+			}
+			got, s, err := rankWithStats(rows, len(rows), len(rows), tau, scanModeLSH, defaultMDL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range got.New {
+				if !reflect.DeepEqual(want[c.ID], c.Members) {
+					t.Fatalf("%g: unexpected cluster %+v", tau, c)
+				}
+				delete(want, c.ID)
+			}
+			recall := float64(len(got.New)) / float64(len(exact.New))
+			t.Logf("threshold %.2f: %d/%d, %d vs %d checks", tau, len(got.New), len(exact.New), s.candidatesChecked, base.candidatesChecked)
+			if recall < .95 || s.candidatesChecked*100 >= base.candidatesChecked {
+				t.Fatalf("%g: recall %g, stats %+v", tau, recall, s)
+			}
+		})
 	}
 }
 
@@ -170,6 +179,7 @@ func BenchmarkRankLSH2500(b *testing.B)   { benchmarkRank(b, scanModeLSH) }
 // Disable bands to isolate deterministic hits. The name bucket contains
 // the last match, while the signature bucket also contains earlier rows.
 func TestDeterministicCandidates(t *testing.T) {
+	t.Parallel()
 	rows := make([]candidate, 7)
 	for i, root := range []string{"A", "B", "A", "", "C", "D", "E"} {
 		rows[i] = candidate{Member: Member{LineCount: 12, Root: root}, short: root, sig: "A B C D E F", tokens: strings.Fields("A B C D E F")}
@@ -189,6 +199,7 @@ func TestDeterministicCandidates(t *testing.T) {
 }
 
 func TestRejectBandHitsBelowThreshold(t *testing.T) {
+	t.Parallel()
 	rows := []candidate{
 		{Member: Member{LineCount: 12, Root: "A"}, short: "one", constants: []string{"Nat"}},
 		{Member: Member{LineCount: 12, Root: "B"}, short: "two", constants: []string{"Nat"}},

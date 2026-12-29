@@ -41,6 +41,7 @@ func reject(t *testing.T, data string, args ...string) {
 	}
 }
 func TestSimilarity(t *testing.T) {
+	t.Parallel()
 	a, b := fixture("A.first", "one"), fixture("B.second", "two")
 	b.TypeSignature = "(n : ℕ) /- skip -/ : Nat.Prime n → n ≤ n"
 	b.ConstantsUsed = []string{"Finset.univ", "G.Adj"}
@@ -60,6 +61,7 @@ func TestSimilarity(t *testing.T) {
 	}
 }
 func TestEligibility(t *testing.T) {
+	t.Parallel()
 	e := fixture("helper", "foo")
 	for _, edit := range []func(*CatalogEntry){
 		func(e *CatalogEntry) { e.HasSorry = true },
@@ -107,6 +109,7 @@ func TestEligibility(t *testing.T) {
 }
 
 func TestRankAndSchema(t *testing.T) {
+	t.Parallel()
 	var es []CatalogEntry
 	for i, name := range []string{"alpha", "beta", "gamma", "delta", "library"} {
 		a, b := fixture(name, "one"), fixture(name, "two")
@@ -174,6 +177,7 @@ func TestRankAndSchema(t *testing.T) {
 	}
 }
 func TestInvalid(t *testing.T) {
+	t.Parallel()
 	const base = `{"schema_version":1,"decl_name":"x","origin":"sublemma_proof"`
 	for _, tail := range []string{"", "}{}", `,"line_count":-1}`, `,"schema_version":1}`, `,"bad":1}`, `,"has_sorry":null}`, `,"constants_used":[null]}`, `,"line_count":true}`} {
 		reject(t, base+tail)
@@ -192,6 +196,7 @@ func TestInvalid(t *testing.T) {
 	}
 }
 func TestFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "catalog")
 	md, js := src+".md", src+".json"
@@ -248,6 +253,7 @@ func TestFiles(t *testing.T) {
 }
 
 func TestFixedSeedAndToolchains(t *testing.T) {
+	t.Parallel()
 	var rows []candidate
 	// A-B and B-C clear the threshold, A-C has no overlap.
 	for i, cs := range [][]string{{"A", "B"}, {"A", "B", "C", "D"}, {"C", "D"}} {
@@ -273,6 +279,7 @@ func TestFixedSeedAndToolchains(t *testing.T) {
 }
 
 func TestMalformedAndBounds(t *testing.T) {
+	t.Parallel()
 	for _, arg := range []string{"--out-md=", "--out-json="} {
 		reject(t, "", arg)
 	}
@@ -286,6 +293,7 @@ func TestMalformedAndBounds(t *testing.T) {
 }
 
 func TestSparseCatalogAndOverflow(t *testing.T) {
+	t.Parallel()
 	a, b := fixture("one", "first"), fixture("two", "second")
 	a.LeanToolchain, b.LeanToolchain = "", ""
 	a.ConstantsUsed, b.ConstantsUsed = []string{}, []string{}
@@ -304,6 +312,7 @@ func TestSparseCatalogAndOverflow(t *testing.T) {
 }
 
 func TestExcludeName(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		label    string
 		args     []string
@@ -315,6 +324,7 @@ func TestExcludeName(t *testing.T) {
 		{"disabled", []string{"--exclude-name", ""}, nil},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			for _, name := range []string{"main", "Foo.main", "solution", "Foo.solution", "helper", "Ns.helper", "domain", "main.other", "Solution"} {
 				data := catalog(t, fixture(name, "one"))
 				out := invoke(t, data, append([]string{"--format", "json"}, tc.args...)...)
@@ -335,6 +345,7 @@ func TestExcludeName(t *testing.T) {
 }
 
 func TestInvalidExcludeName(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"main,", ",solution", "main,,solution", "   ", "Foo.bar", "a b", "a\u2003b", "main, ,helper"} {
 		var out bytes.Buffer
 		err := run([]string{"--exclude-name", value}, strings.NewReader(""), &out, io.Discard)
@@ -345,6 +356,7 @@ func TestInvalidExcludeName(t *testing.T) {
 }
 
 func TestSingleUse(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []MDLConfig{defaultMDL, {1, 0, 1}, {8, 2, 1}, {0, 0, 0}} {
 		gain, err := mdlGain(12, 12, 1, cfg)
 		if err != nil || gain != -(cfg.CHdr+cfg.CCall) {
@@ -367,6 +379,7 @@ func scanJSON(t *testing.T, data string, args ...string) Report {
 }
 
 func TestPromotion(t *testing.T) {
+	t.Parallel()
 	a, b := fixture("copy", "a"), fixture("copy", "b")
 	for _, tc := range []struct {
 		lines                        int
@@ -401,6 +414,7 @@ func TestPromotion(t *testing.T) {
 }
 
 func TestInvalidMDL(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"-c-hdr", "-c-call", "-min-mdl-gain", "-gamma"} {
 		reject(t, "", flag, "-1")
 	}
@@ -415,6 +429,7 @@ func TestInvalidMDL(t *testing.T) {
 }
 
 func TestTheorem3(t *testing.T) {
+	t.Parallel()
 	// Gross savings T-m by member count from mathematical#2782, seed 2771.
 	// Use preformed groups since the model also includes same-root copies.
 	var pairs []int

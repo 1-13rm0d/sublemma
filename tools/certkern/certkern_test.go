@@ -37,6 +37,7 @@ func defaultFree64(g Graph) []int {
 }
 
 func TestBuildRowsAndStructural(t *testing.T) {
+	t.Parallel()
 	g := sampleGraph342()
 	rd := BuildRows(g, defaultFree64(g))
 	if rd.NN != 1767 {
@@ -58,6 +59,7 @@ func TestBuildRowsAndStructural(t *testing.T) {
 }
 
 func TestOkUPositiveAndNegativeControl(t *testing.T) {
+	t.Parallel()
 	g := sampleGraph342()
 	rd := BuildRows(g, defaultFree64(g))
 	k := NewK(rd.NN, rd.AA, rd.HX, rd.HY, rd.TG, rd.RawP)
@@ -76,6 +78,7 @@ func TestOkUPositiveAndNegativeControl(t *testing.T) {
 }
 
 func TestBoundedAbortsOnTinyLimit(t *testing.T) {
+	t.Parallel()
 	g := sampleGraph342()
 	rd := BuildRows(g, defaultFree64(g))
 	k := NewK(rd.NN, rd.AA, rd.HX, rd.HY, rd.TG, rd.RawP)
@@ -92,6 +95,7 @@ func TestBoundedAbortsOnTinyLimit(t *testing.T) {
 }
 
 func TestFailClosedParsingAndEval(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"", "[", "[1, 2", "(1, 2", "((1", "not_a_lit"} {
 		if _, err := ParseVal(bad); err == nil {
 			t.Errorf("ParseVal(%q) unexpectedly succeeded", bad)
@@ -188,6 +192,7 @@ func TestFailClosedParsingAndEval(t *testing.T) {
 }
 
 func TestLoadCertRejectsMultilineDefAndAbbrevContinuations(t *testing.T) {
+	t.Parallel()
 	base := strings.Join([]string{
 		"def NN : Nat := 10",
 		"def AA : Nat := 1",
@@ -254,6 +259,7 @@ func TestLoadCertRejectsMultilineDefAndAbbrevContinuations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			p := filepath.Join(t.TempDir(), tc.name+".lean")
 			if err := os.WriteFile(p, []byte(strings.Replace(base, tc.old, tc.new, 1)), 0o600); err != nil {
 				t.Fatal(err)
@@ -267,6 +273,7 @@ func TestLoadCertRejectsMultilineDefAndAbbrevContinuations(t *testing.T) {
 }
 
 func TestEnvCorpusReplay(t *testing.T) {
+	t.Parallel()
 	file := os.Getenv("PNP_GENB_REPLAY_FILE")
 	if file == "" {
 		t.Skip("set PNP_GENB_REPLAY_FILE to replay a full merged GenB-zk .lean certificate")

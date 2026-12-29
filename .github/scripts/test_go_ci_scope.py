@@ -235,6 +235,16 @@ class ScopeTests(unittest.TestCase):
             (("./alpha-dag", "./c"), ("./a", "./b")),
         )
 
+    def test_live_four_shard_balance(self):
+        buckets = ci.partition_packages_lpt(self.graph, 4)
+        weights = ci.HEAVY_PACKAGE_WEIGHTS_S
+        abundance = "./abundance-tree-cert"
+        self.assertIn(abundance, buckets[0])
+        self.assertGreater(weights[abundance], max(w for p, w in weights.items() if p != abundance))
+        self.assertEqual(set(buckets[0]).intersection(weights), {abundance})
+        loads = [sum(weights.get(p, ci.DEFAULT_PACKAGE_WEIGHT_S) for p in b) for b in buckets]
+        self.assertLessEqual(max(loads) - min(loads), ci.DEFAULT_PACKAGE_WEIGHT_S, loads)
+
     def test_invalid_shards(self):
         for buckets in ([["a"]], [["a"], ["a"]], [[], []], [["a"], ["b"]], [["a", "a"], []]):
             with self.assertRaises(ci.ShardPlanError):

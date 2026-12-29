@@ -43,10 +43,9 @@ errors exit nonzero. An escalation is a successful CLI run.
    Only dispatchable roles participate. Without a tool artifact, `lean_probe`
    can fill a unique public `theorem` or `lemma` ending in `:= by sorry`
    (including when preceded by proved helper definitions or lemmas), trying
-   `omega`, `decide`, `bv_decide` and `grind` in order. Against `--lean-url`,
-   each probe first pre-screens via `POST /check` and only invokes strict
-   isolated `POST /certify` when `/check` reports `{"ok":true}` (falling back
-   fail-closed to `/certify` if `/check` returns HTTP 404/405/501).
+   `omega`, `decide`, `bv_decide` and `grind` in order with `--verify-local`.
+   With `--lean-url`, if no tool emits a candidate, the pipeline returns
+   `escalate_probabilistic` without making any HTTP requests.
 4. `kernel_verify` rechecks hygiene, requires an unambiguous public target
    and rejects proof holes and compiler shortcuts. Local Lean must report
    the target's axioms via `#print axioms`. Remote verification posts

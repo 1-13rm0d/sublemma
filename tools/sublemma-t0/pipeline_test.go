@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,10 +44,6 @@ func unresolved(t *testing.T, r result) {
 func server(t *testing.T, status int, body string) remote {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" && r.URL.Path == "/check" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
 		if r.Method != "POST" || r.URL.Path != "/certify" {
 			t.Errorf("unexpected request %v", r)
 		}
@@ -164,7 +161,9 @@ func TestAxiomParser(t *testing.T) {
 }
 
 func TestProbeOrderAndDeadline(t *testing.T) {
-	p := setup(t, server(t, 200, `{"ok":false,"axioms":[]}`))
+	p := setup(t, verifyFunc(func(context.Context, string, string) ([]string, error) {
+		return nil, fmt.Errorf("rejected")
+	}))
 	s := goal
 	r := p.run(t.Context(), &s, "", "")
 	unresolved(t, r)
@@ -178,7 +177,7 @@ func TestProbeOrderAndDeadline(t *testing.T) {
 		t.Fatal(attempts)
 	}
 	s = proof + "\nexample : True := by sorry"
-	p.verifier = server(t, 200, `{"ok":true,"axioms":[]}`)
+	p.verifier = verifyFunc(func(context.Context, string, string) ([]string, error) { return []string{}, nil })
 	unresolved(t, p.run(t.Context(), &s, "", ""))
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
@@ -202,155 +201,6 @@ func TestAuditSectionDeclaration(t *testing.T) {
 			t.Errorf("audit(%q) returned %q, %v; want %q", tc.src, a.decl, err, tc.want)
 		}
 	}
-}
-
-func TestProbeFastCheckPreFilter(t *testing.T) {
-	t.Run("rejects_fast_without_certify", func(t *testing.T) {
-		var checks, certifies int
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/check":
-				checks++
-				fmt.Fprint(w, `{"ok":false,"mode":"warm_lsp","diagnostics":[]}`)
-			case "/certify":
-				certifies++
-				fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
-			default:
-				t.Errorf("unexpected path %s", r.URL.Path)
-			}
-		}))
-		defer s.Close()
-		p := setup(t, remote(s.URL))
-		stmt := goal
-		r := p.run(t.Context(), &stmt, "", "")
-		unresolved(t, r)
-		if checks != 4 || certifies != 0 {
-			t.Fatalf("checks=%d certifies=%d; want 4, 0", checks, certifies)
-		}
-	})
-
-	t.Run("certifies_only_passing_tactic", func(t *testing.T) {
-		var checks, certifies int
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Errorf("decode: %v", err)
-			}
-			switch r.URL.Path {
-			case "/check":
-				checks++
-				if strings.HasSuffix(req["lean_code"], "by decide") {
-					fmt.Fprint(w, `{"ok":true,"mode":"warm_lsp","wall_ms":12,"axioms":[]}`)
-				} else {
-					fmt.Fprint(w, `{"ok":false,"mode":"warm_lsp","wall_ms":10}`)
-				}
-			case "/certify":
-				certifies++
-				if !strings.HasSuffix(req["lean_code"], "by decide") || req["target_decl"] != "goal" {
-					t.Errorf("unexpected certify req: %v", req)
-				}
-				fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
-			default:
-				t.Errorf("unexpected path %s", r.URL.Path)
-			}
-		}))
-		defer s.Close()
-		p := setup(t, remote(s.URL))
-		stmt := goal
-		r := p.run(t.Context(), &stmt, "", "")
-		if r.Verdict != "proved_t0" || checks != 2 || certifies != 1 {
-			t.Fatalf("verdict=%s checks=%d certifies=%d", r.Verdict, checks, certifies)
-		}
-	})
-
-	t.Run("check_pass_cannot_bypass_certify_reject", func(t *testing.T) {
-		var checks, certifies int
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/check":
-				checks++
-				fmt.Fprint(w, `{"ok":true}`)
-			case "/certify":
-				certifies++
-				fmt.Fprint(w, `{"ok":true,"axioms":["MyCustomAxiom"]}`)
-			}
-		}))
-		defer s.Close()
-		p := setup(t, remote(s.URL))
-		stmt := goal
-		r := p.run(t.Context(), &stmt, "", "")
-		unresolved(t, r)
-		if checks != 4 || certifies != 4 {
-			t.Fatalf("checks=%d certifies=%d; want 4, 4", checks, certifies)
-		}
-	})
-
-	t.Run("sticky_fallback_when_check_unavailable", func(t *testing.T) {
-		for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented} {
-			var checks, certifies int
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/check":
-					checks++
-					w.WriteHeader(status)
-				case "/certify":
-					certifies++
-					fmt.Fprint(w, `{"ok":false,"axioms":[]}`)
-				}
-			}))
-			p := setup(t, remote(s.URL))
-			stmt := goal
-			r := p.run(t.Context(), &stmt, "", "")
-			s.Close()
-			unresolved(t, r)
-			if checks != 1 || certifies != 4 {
-				t.Fatalf("status=%d: checks=%d certifies=%d; want 1, 4", status, checks, certifies)
-			}
-		}
-	})
-
-	t.Run("malformed_or_error_check_fails_closed", func(t *testing.T) {
-		for _, tc := range []struct {
-			status int
-			body   string
-		}{
-			{302, `{"ok":true}`},
-			{500, `{"ok":true}`},
-			{503, `{"ok":true}`},
-			{400, `{"ok":true}`},
-			{200, "{"},
-			{200, `{}`},
-			{200, `{"ok":null}`},
-			{200, `{"ok":"true"}`},
-			{200, `{"ok":1}`},
-			{200, `{"ok":true,"ok":false}`},
-			{200, `{"ok":true}{}`},
-			{200, `{"ok":true}` + strings.Repeat(" ", 2<<20)},
-		} {
-			var certifies int
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/check":
-					if tc.status == http.StatusFound {
-						w.Header().Set("Location", "/certify")
-					}
-					w.WriteHeader(tc.status)
-					fmt.Fprint(w, tc.body)
-				case "/certify":
-					certifies++
-					fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
-				}
-			}))
-			p := setup(t, remote(s.URL))
-			stmt := goal
-			r := p.run(t.Context(), &stmt, "", "")
-			s.Close()
-			unresolved(t, r)
-			if certifies != 0 {
-				t.Fatalf("status=%d body=%q called certify %d times", tc.status, tc.body[:min(len(tc.body), 40)], certifies)
-			}
-		}
-	})
 }
 
 func TestAuditSingleSorryDisambiguation(t *testing.T) {
@@ -393,21 +243,10 @@ func TestAuditSingleSorryDisambiguation(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				var gotDecl string
-				s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					var req map[string]string
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-						t.Errorf("decode: %v", err)
-					}
-					gotDecl = req["target_decl"]
-					switch r.URL.Path {
-					case "/check":
-						fmt.Fprint(w, `{"ok":true}`)
-					case "/certify":
-						fmt.Fprint(w, `{"ok":true,"axioms":[]}`)
-					}
+				p := setup(t, verifyFunc(func(_ context.Context, code, decl string) ([]string, error) {
+					gotDecl = decl
+					return []string{}, nil
 				}))
-				defer s.Close()
-				p := setup(t, remote(s.URL))
 				src := tc.src
 				r := p.run(t.Context(), &src, "", "")
 				if r.Verdict != "proved_t0" || gotDecl != tc.wantDecl || r.Reason != "verified "+tc.wantDecl {
@@ -472,4 +311,49 @@ func TestAuditSingleSorryDisambiguation(t *testing.T) {
 			t.Fatal("standalone artifact accepted multiple public theorems")
 		}
 	})
+}
+
+type verifyFunc func(context.Context, string, string) ([]string, error)
+
+func (f verifyFunc) Verify(ctx context.Context, code, decl string) ([]string, error) {
+	return f(ctx, code, decl)
+}
+
+func TestRemoteCandidateCertification(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		accepted bool
+	}{
+		{"accepted", 200, `{"ok":true,"axioms":[]}`, true},
+		{"rejected", 200, `{"ok":false,"axioms":[]}`, false},
+		{"error", 500, `{"ok":true,"axioms":[]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				var req map[string]string
+				if r.Method != http.MethodPost || r.URL.Path != "/certify" || json.NewDecoder(r.Body).Decode(&req) != nil || req["lean_code"] != proof || req["target_decl"] != "goal" {
+					t.Errorf("unexpected request %s %s %v", r.Method, r.URL.Path, req)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer s.Close()
+			p := setup(t, remote(s.URL))
+			r := p.run(t.Context(), nil, "LP Farkas", "")
+			if requests.Load() != 1 {
+				t.Fatalf("requests=%d, want 1: %+v", requests.Load(), r)
+			}
+			if tc.accepted {
+				if r.Verdict != "proved_t0" || r.Hash == "" {
+					t.Fatal(r)
+				}
+			} else {
+				unresolved(t, r)
+			}
+		})
+	}
 }

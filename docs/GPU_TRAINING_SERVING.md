@@ -41,6 +41,16 @@ BPE boundary. The mock forces that prefix mismatch on concatenated text.
 The production encoder must mask the prompt with `-100` and supervise the
 entire retained completion, including its initial whitespace.
 
+**RLOO pool checks.** Before provisioning a GPU VM, preserve the source
+`open` and `namespace` lines in each Lean header and compile 20 sampled
+rows through `/check`. Require all 20 to pass. Missing context in the
+`cold_mathlib` pool caused 74.5% `unknown_identifier` failures in #141.
+
+At pool build time, tokenize each rendered prompt with the serving tokenizer
+and chat template. Drop prompts longer than `max_model_len - max_tokens`
+(3,584 tokens for 4,096 and 512). Record HTTP 400s and timeouts per prompt
+and continue with the remaining prompts.
+
 Prepare train and validation JSONL with `prompt` and `completion` fields,
 plus InfoTree rows with `goals_before` and `tactic`. Keep test rows local.
 Export `GCP_PROJECT`, `GCP_ZONE`, a unique `VM_NAME`, and `INFOTREE_JSONL`
@@ -113,6 +123,28 @@ source "$HOME/.venvs/serve/bin/activate"
 scripts/gpu/serve_vllm.sh --model-dir run/merged-bf16 --served-model-name repair \
   --max-model-len 4096 --gpu-memory-utilization 0.9 --max-num-seqs 8
 ```
+
+### Switching between serving and training
+
+For iterative RLOO runs, use this background launch in place of the
+foreground command above. In #141, stopping only the wrapper PID left
+`EngineCore` holding about 20 GiB of VRAM. The next update ran out of memory.
+
+```bash
+serve=scripts/gpu/serve_vllm.sh
+"$serve" --model-dir run/merged-bf16 --served-model-name repair \
+  --max-model-len 4096 --gpu-memory-utilization 0.9 --max-num-seqs 8 \
+  --pid-file run/vllm.pid --log-file run/vllm.log
+# Wait for readiness, then collect rollouts before running these checks.
+"$serve" stop --pid-file run/vllm.pid --timeout 30 --poll-interval 1 &&
+  "$serve" wait-vram-zero --timeout 30 --interval 1 --max-mib 0
+```
+
+Keep the PID file in a private run directory. The launcher uses `setsid`
+and records the process group leader. `stop` signals the whole group,
+escalates from TERM to KILL after the timeout and removes the file once
+the group is gone. Start the next update only after both checks succeed.
+The second check requires every GPU to report zero MiB by default.
 
 ## Evaluate locally
 

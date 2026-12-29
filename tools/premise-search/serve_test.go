@@ -141,6 +141,41 @@ func TestServeHTTP(t *testing.T) {
 	}
 }
 
+func TestServeValidAddresses(t *testing.T) {
+	for _, addr := range []string{
+		"127.0.0.1:8788", "127.0.0.1:0", "[::1]:8788", "localhost:8788", "unix:/tmp/premise.sock",
+	} {
+		if err := validateServeAddr(addr); err != nil {
+			t.Errorf("validateServeAddr(%q): %v", addr, err)
+		}
+	}
+}
+
+func TestServeRejectBeforeLoadIndex(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.idx")
+	const loopback = "--serve requires a loopback address"
+	const socket = "expected a clean Unix socket path"
+	for _, tc := range []struct{ addr, want string }{
+		{"0.0.0.0:8788", loopback},
+		{"[::]:8788", loopback},
+		{":8788", loopback},
+		{"192.168.1.5:8788", loopback},
+		{"example.com:8788", loopback},
+		{"127.0.0.1:", "invalid port \"\""},
+		{"127.0.0.1:99999", "invalid port \"99999\""},
+		{"", "missing port in address"},
+		{"unix:", socket},
+		{"unix:@abstract", socket},
+		{"unix:a\x00b", socket},
+		{"unix:a/../b", socket},
+	} {
+		err := run([]string{"-serve", tc.addr, "-index", missing}, nil, io.Discard, io.Discard)
+		if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("-serve %q: got %v, want %q before index load", tc.addr, err, tc.want)
+		}
+	}
+}
+
 func TestServeReject(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:8788", "[::]:8788", ":8788", "192.168.1.5:8788", "example.com:8788", "unix:", "unix:@abstract", "127.0.0.1:"} {
 		if ln, err := listenLocal(addr); err == nil {

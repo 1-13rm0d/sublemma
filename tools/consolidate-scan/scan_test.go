@@ -142,7 +142,7 @@ func TestRankAndSchema(t *testing.T) {
 	if err := json.Unmarshal([]byte(s), &r); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.New) != 4 || len(r.Existing) != 1 || !r.Existing[0].Existing || r.New[0].Score != 136 || r.New[0].Saved != 68 || r.New[0].Reuse != 2 {
+	if len(r.New) != 4 || len(r.Existing) != 1 || !r.Existing[0].Existing || r.New[0].Score != 62 || r.New[0].Saved != 68 || r.New[0].Reuse != 2 {
 		t.Fatal(s)
 	}
 	for i, d := range []string{"templates/", "tools/", "lemmas/", "lemmas/"} {
@@ -162,7 +162,7 @@ func TestRankAndSchema(t *testing.T) {
 			}
 		}
 	}
-	check(raw, "schema_version total_entries_read eligible_entries excluded_entries min_similarity top_limit new_candidates already_in_lemmas_matches")
+	check(raw, "schema_version total_entries_read eligible_entries excluded_entries min_similarity c_hdr c_call min_mdl_gain rejected_bloat_clusters rejected_tie_clusters rejected_below_threshold_clusters prevented_bloat_lines top_limit new_candidates already_in_lemmas_matches")
 	c := raw["new_candidates"].([]any)[0].(map[string]any)
 	check(c, "rank cluster_id pattern_summary already_in_lemmas reuse_count est_lines_saved mdl_score proposed_dest dest_rationale lean_toolchains toolchain_mismatch shared_constants normalized_signature avg_similarity members")
 	check(c["members"].([]any)[0].(map[string]any), "decl_name decl_kind visibility origin problem_root source_path start_line end_line line_count lean_toolchain axioms_verified")
@@ -266,8 +266,8 @@ func TestFixedSeedAndToolchains(t *testing.T) {
 		e.ConstantsUsed = []string{"Finset.univ", "Decidable"}
 		rows[i] = prepare(e)
 	}
-	c, err := cluster(rows, 1, .5)
-	if err != nil || c.Dest != "tools/" || c.Score != 72 || len(c.Shared) != 2 {
+	c, err := cluster(rows, 1, .5, defaultMDL)
+	if err != nil || c.Dest != "tools/" || c.Score != 17 || len(c.Shared) != 2 {
 		t.Fatal(c, err)
 	}
 }
@@ -297,7 +297,9 @@ func TestSparseCatalogAndOverflow(t *testing.T) {
 		a.LineCount = int(^uint(0) >> 1)
 		reject(t, catalog(t, a, b))
 		b.LineCount = 0
-		reject(t, catalog(t, a, b))
+		if !strings.Contains(invoke(t, catalog(t, a, b), "--format", "json"), `"mdl_score": 9223372036854775801`) {
+			t.Fatal("valid maximum total rejected or miscounted")
+		}
 	}
 }
 
@@ -338,6 +340,126 @@ func TestInvalidExcludeName(t *testing.T) {
 		err := run([]string{"--exclude-name", value}, strings.NewReader(""), &out, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "--exclude-name") || out.Len() != 0 {
 			t.Errorf("value %q: error %v, output %q", value, err, out.String())
+		}
+	}
+}
+
+func TestSingleUse(t *testing.T) {
+	for _, cfg := range []MDLConfig{defaultMDL, {1, 0, 1}, {8, 2, 1}, {0, 0, 0}} {
+		gain, err := mdlGain(12, 12, 1, cfg)
+		if err != nil || gain != -(cfg.CHdr+cfg.CCall) {
+			t.Fatal(cfg, gain, err)
+		}
+	}
+	r := scanJSON(t, catalog(t, fixture("one", "a")), "-gamma", "0", "-c-hdr", "0", "-c-call", "0")
+	if len(r.New) != 0 || r.RejectedBloatClusters+r.RejectedTieClusters+r.RejectedBelowThresholdClusters != 0 {
+		t.Fatal(r)
+	}
+}
+
+func scanJSON(t *testing.T, data string, args ...string) Report {
+	t.Helper()
+	var r Report
+	if err := json.Unmarshal([]byte(invoke(t, data, append(args, "-format", "json")...)), &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestPromotion(t *testing.T) {
+	a, b := fixture("copy", "a"), fixture("copy", "b")
+	for _, tc := range []struct {
+		lines                        int
+		args                         []string
+		want                         MDLConfig
+		promoted, bloat, ties, below int
+		prevented                    int64
+	}{
+		{3, nil, defaultMDL, 0, 1, 0, 0, 3},
+		{3, []string{"-c-hdr", "8", "-c-call", "2"}, MDLConfig{8, 2, 1}, 0, 1, 0, 0, 9},
+		{6, nil, defaultMDL, 0, 0, 1, 0, 0},
+		{6, []string{"-gamma", "0"}, MDLConfig{4, 1, 0}, 1, 0, 0, 0, 0},
+		{6, []string{"-min-mdl-gain", "0"}, MDLConfig{4, 1, 0}, 1, 0, 0, 0, 0},
+		{8, []string{"-min-mdl-gain", "5"}, MDLConfig{4, 1, 5}, 0, 0, 0, 1, 0},
+	} {
+		a.LineCount, b.LineCount = tc.lines, tc.lines
+		r := scanJSON(t, catalog(t, a, b), tc.args...)
+		if r.MDLConfig != tc.want || len(r.New) != tc.promoted || len(r.Existing) != 0 || r.RejectedBloatClusters != tc.bloat || r.RejectedTieClusters != tc.ties || r.RejectedBelowThresholdClusters != tc.below || r.PreventedBloatLines != tc.prevented || (tc.promoted == 1 && r.New[0].Score != 0) {
+			t.Fatalf("%+v: %+v", tc, r)
+		}
+	}
+	// Two members share a non-seed root. All three pay call costs.
+	a.Origin = "sublemma_lemma"
+	r := scanJSON(t, catalog(t, a, b, b), "-gamma", "9", "-min-mdl-gain", "9")
+	if len(r.Existing) != 1 || r.Existing[0].Score != 9 || r.Existing[0].Reuse != 2 {
+		t.Fatal(r)
+	}
+	r = scanJSON(t, catalog(t, a, b, b), "-gamma", "10")
+	if len(r.Existing) != 0 || r.RejectedBelowThresholdClusters != 1 {
+		t.Fatal(r)
+	}
+}
+
+func TestInvalidMDL(t *testing.T) {
+	for _, flag := range []string{"-c-hdr", "-c-call", "-min-mdl-gain", "-gamma"} {
+		reject(t, "", flag, "-1")
+	}
+	reject(t, "", "-min-mdl-gain", "2", "-gamma", "3")
+	reject(t, "", "-gamma", "3", "-min-mdl-gain", "1")
+	a, b := fixture("first", "a"), fixture("first", "b")
+	const maxValue = "9223372036854775807"
+	reject(t, catalog(t, a, b), "-c-call", maxValue)
+	reject(t, catalog(t, a, b), "-c-hdr", maxValue)
+	c, d := fixture("second", "a"), fixture("second", "b")
+	reject(t, catalog(t, a, b, c, d), "-c-hdr", maxValue, "-c-call", "0")
+}
+
+func TestTheorem3(t *testing.T) {
+	// Gross savings T-m by member count from mathematical#2782, seed 2771.
+	// Use preformed groups since the model also includes same-root copies.
+	var pairs []int
+	for i, n := range []int{18, 18, 29, 24, 37, 28, 33, 8, 5} {
+		for range n {
+			pairs = append(pairs, i+2)
+		}
+	}
+	savings := map[int][]int{
+		2: pairs,
+		3: {12, 12, 13, 14, 14, 14, 14, 14, 15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 19, 19,
+			20, 20, 20, 20, 20, 21, 22, 22, 22, 22, 23, 24, 24, 24, 25, 25, 25, 25, 26, 26,
+			26, 27, 28, 28, 28, 28, 28, 28, 28, 28, 29, 30, 30, 30, 30, 30, 30, 31, 31, 31,
+			32, 32, 33, 34, 34, 34, 34, 34, 34, 34, 34, 35, 36, 36, 36, 36, 36, 37, 37, 38},
+		4: {36, 39, 45, 45, 45, 47, 53, 54, 54, 56, 69, 72, 72, 75, 75, 77, 78, 81, 81, 84,
+			84, 84, 87, 87, 89, 90, 90, 92, 98, 98, 101, 104, 105, 105, 107, 111, 112, 118, 120, 120},
+		10: {460, 477, 600, 737, 791, 792, 792, 799, 927, 1008},
+	}
+	for _, tc := range []struct {
+		hdr, call                 int64
+		promoted, losses, ties    int
+		prevented, oldNet, newNet int64
+	}{
+		{1, 0, 330, 0, 0, 0, 13465, 13465},
+		{2, 1, 265, 36, 29, 54, 12235, 12289},
+		{4, 1, 204, 89, 37, 208, 11575, 11783},
+		{4, 2, 143, 154, 33, 488, 10675, 11163},
+		{8, 2, 122, 203, 5, 1275, 9355, 10630},
+	} {
+		r := Report{MDLConfig: MDLConfig{tc.hdr, tc.call, 1}}
+		for k, values := range savings {
+			for i, saved := range values {
+				group := make([]candidate, k)
+				group[1].LineCount = saved // zero minimum preserves T-m
+				if err := r.addGroup(group, i+1, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		var net int64
+		for _, c := range r.New {
+			net += c.Score
+		}
+		if len(r.New) != tc.promoted || r.RejectedBloatClusters != tc.losses || r.RejectedTieClusters != tc.ties || r.PreventedBloatLines != tc.prevented || net != tc.newNet || net-r.PreventedBloatLines != tc.oldNet {
+			t.Fatalf("%+v: promoted %d, losses %d, ties %d, prevented %d, net %d", tc, len(r.New), r.RejectedBloatClusters, r.RejectedTieClusters, r.PreventedBloatLines, net)
 		}
 	}
 }

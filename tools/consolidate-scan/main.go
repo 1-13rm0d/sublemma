@@ -180,6 +180,11 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	format := fs.String("format", "markdown", "stdout format (markdown or json)")
 	force := fs.Bool("force", false, "replace regular output files")
 	top := fs.Int("top", 10, "limit per section")
+	cfg := defaultMDL
+	fs.Int64Var(&cfg.CHdr, "c-hdr", cfg.CHdr, "fixed header/import cost in lines")
+	fs.Int64Var(&cfg.CCall, "c-call", cfg.CCall, "replacement cost per member in lines")
+	fs.Int64Var(&cfg.MinGain, "min-mdl-gain", cfg.MinGain, "minimum net savings in lines")
+	gamma := fs.Int64("gamma", cfg.MinGain, "alias for -min-mdl-gain")
 	threshold := fs.Float64("min-sim", .45, "minimum similarity (0,1]")
 	scan := fs.String("scan-mode", string(scanModeAuto), "candidate search (auto, lsh or exact)")
 	summary := fs.Bool("summary", false, "write JSON counts to stderr")
@@ -198,13 +203,29 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 		return fmt.Errorf("invalid --scan-mode %q (expected auto, lsh or exact)", *scan)
 	}
 	emptyOutput := false
+	var gainSet, gammaSet bool
 	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "min-mdl-gain":
+			gainSet = true
+		case "gamma":
+			gammaSet = true
+		}
 		if (f.Name == "out-md" || f.Name == "out-json") && f.Value.String() == "" {
 			emptyOutput = true
 		}
 	})
 	if emptyOutput {
 		return errors.New("empty output path")
+	}
+	if gammaSet {
+		if gainSet && cfg.MinGain != *gamma {
+			return errors.New("conflicting -min-mdl-gain and -gamma")
+		}
+		cfg.MinGain = *gamma
+	}
+	if err := cfg.validate(); err != nil {
+		return err
 	}
 	if fs.NArg() != 0 || *top < 1 || !(*threshold > 0 && *threshold <= 1) || (*format != "markdown" && *format != "json") {
 		return errors.New("invalid arguments, top, min-sim or format")
@@ -232,7 +253,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) error {
 	if err != nil {
 		return err
 	}
-	report, err := rankWithMode(rows, n, *top, *threshold, scanMode(*scan))
+	report, _, err := rankWithStats(rows, n, *top, *threshold, scanMode(*scan), cfg)
 	if err != nil {
 		return err
 	}

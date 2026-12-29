@@ -196,13 +196,49 @@ type Counts struct {
 	Eligible int `json:"eligible_entries"`
 	Excluded int `json:"excluded_entries"`
 }
+type MDLConfig struct {
+	CHdr    int64 `json:"c_hdr"`
+	CCall   int64 `json:"c_call"`
+	MinGain int64 `json:"min_mdl_gain"`
+}
+
+var defaultMDL = MDLConfig{CHdr: 4, CCall: 1, MinGain: 1}
+
+func (cfg MDLConfig) validate() error {
+	if cfg.CHdr < 0 || cfg.CCall < 0 || cfg.MinGain < 0 {
+		return errors.New("MDL costs and minimum gain must be nonnegative")
+	}
+	return nil
+}
+
+func mdlGain(total, smallest int64, k int, cfg MDLConfig) (int64, error) {
+	if err := cfg.validate(); err != nil {
+		return 0, err
+	}
+	if k < 1 || smallest < 0 || total < smallest {
+		return 0, errors.New("invalid MDL group")
+	}
+	if cfg.CCall > (math.MaxInt64-cfg.CHdr)/int64(k) {
+		return 0, errors.New("MDL overhead overflow")
+	}
+	overhead := cfg.CHdr + int64(k)*cfg.CCall
+	// Gross savings and overhead are both in [0, MaxInt64], so their
+	// difference and its negation are representable.
+	return (total - smallest) - overhead, nil
+}
+
 type Report struct {
 	Version int `json:"schema_version"`
 	Counts
-	Threshold float64   `json:"min_similarity"`
-	Top       int       `json:"top_limit"`
-	New       []Cluster `json:"new_candidates"`
-	Existing  []Cluster `json:"already_in_lemmas_matches"`
+	MDLConfig
+	RejectedBloatClusters          int       `json:"rejected_bloat_clusters"`
+	RejectedTieClusters            int       `json:"rejected_tie_clusters"`
+	RejectedBelowThresholdClusters int       `json:"rejected_below_threshold_clusters"`
+	PreventedBloatLines            int64     `json:"prevented_bloat_lines"`
+	Threshold                      float64   `json:"min_similarity"`
+	Top                            int       `json:"top_limit"`
+	New                            []Cluster `json:"new_candidates"`
+	Existing                       []Cluster `json:"already_in_lemmas_matches"`
 }
 
 func compareBool(a, b bool) int {
@@ -236,7 +272,7 @@ func compare(a, b candidate) int {
 	)
 }
 
-func cluster(group []candidate, id int, avg float64) (Cluster, error) {
+func cluster(group []candidate, id int, avg float64, cfg MDLConfig) (Cluster, error) {
 	seed := group[0]
 	c := Cluster{
 		ID: fmt.Sprintf("C%06d", id), Pattern: seed.short,
@@ -265,7 +301,7 @@ func cluster(group []candidate, id int, avg float64) (Cluster, error) {
 			computational++
 		}
 		smallest = min(smallest, m.LineCount)
-		if math.MaxInt64-total < int64(m.LineCount) {
+		if m.LineCount < 0 || math.MaxInt64-total < int64(m.LineCount) {
 			return c, errors.New("line count overflow")
 		}
 		total += int64(m.LineCount)
@@ -274,14 +310,15 @@ func cluster(group []candidate, id int, avg float64) (Cluster, error) {
 	c.Mismatch = len(c.Chains) > 1
 	c.Reuse = len(roots)
 	c.Saved = total - int64(smallest)
-	if c.Saved > math.MaxInt64/int64(c.Reuse) {
-		return c, errors.New("score overflow")
+	gain, err := mdlGain(total, int64(smallest), len(group), cfg)
+	if err != nil {
+		return c, err
 	}
-	c.Score = int64(c.Reuse) * c.Saved
+	c.Score = gain
 	switch {
-	case computational*2 > len(group):
+	case computational > len(group)/2:
 		c.Dest, c.Why = "tools/", "Mostly definitions or finite computations"
-	case total >= 40*int64(len(group)):
+	case total/int64(len(group)) >= 40:
 		c.Dest, c.Why = "templates/", "Proofs average at least 40 lines"
 	default:
 		c.Dest, c.Why = "lemmas/", "Compact reusable helpers"
@@ -289,18 +326,41 @@ func cluster(group []candidate, id int, avg float64) (Cluster, error) {
 	return c, nil
 }
 
-func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
-	return rankWithMode(rows, n, top, threshold, scanModeAuto)
+func (r *Report) addGroup(group []candidate, id int, avg float64) error {
+	c, err := cluster(group, id, avg, r.MDLConfig)
+	if err != nil {
+		return err
+	}
+	switch {
+	case c.Score >= r.MinGain:
+		if c.Existing {
+			r.Existing = append(r.Existing, c)
+		} else {
+			r.New = append(r.New, c)
+		}
+	case c.Score < 0:
+		if r.PreventedBloatLines > math.MaxInt64+c.Score {
+			return errors.New("prevented bloat overflow")
+		}
+		r.PreventedBloatLines -= c.Score
+		r.RejectedBloatClusters++
+	case c.Score == 0:
+		r.RejectedTieClusters++
+	default:
+		r.RejectedBelowThresholdClusters++
+	}
+	return nil
 }
 
-func rankWithMode(rows []candidate, n, top int, threshold float64, mode scanMode) (Report, error) {
-	report, _, err := rankWithStats(rows, n, top, threshold, mode)
+func rank(rows []candidate, n, top int, threshold float64) (Report, error) {
+	report, _, err := rankWithStats(rows, n, top, threshold, scanModeAuto, defaultMDL)
 	return report, err
 }
 
-func rankWithStats(rows []candidate, n, top int, threshold float64, mode scanMode) (Report, scanStats, error) {
+func rankWithStats(rows []candidate, n, top int, threshold float64, mode scanMode, cfg MDLConfig) (Report, scanStats, error) {
 	stats := scanStats{totalPairs: int64(len(rows)) * int64(len(rows)-1) / 2}
-	r := Report{1, Counts{n, len(rows), n - len(rows)}, threshold, top, []Cluster{}, []Cluster{}}
+	r := Report{Version: 1, Counts: Counts{n, len(rows), n - len(rows)}, MDLConfig: cfg,
+		Threshold: threshold, Top: top, New: []Cluster{}, Existing: []Cluster{}}
 	slices.SortFunc(rows, compare)
 	used := make([]bool, len(rows))
 	var index *scanIndex
@@ -347,14 +407,8 @@ func rankWithStats(rows []candidate, n, top int, threshold float64, mode scanMod
 				continue
 			}
 			used[i] = true
-			c, err := cluster(group, i+1, sum/float64(len(group)-1))
-			if err != nil {
+			if err := r.addGroup(group, i+1, sum/float64(len(group)-1)); err != nil {
 				return r, stats, err
-			}
-			if c.Existing {
-				r.Existing = append(r.Existing, c)
-			} else {
-				r.New = append(r.New, c)
 			}
 		}
 	}

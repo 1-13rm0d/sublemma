@@ -21,6 +21,10 @@ go run ./consolidate-scan --in catalog.jsonl --out-md shortlist.md --out-json sh
 |---|---|
 | `--in` | Catalog-export v1 JSONL, default `-` for stdin. File inputs must be regular with no symlink components. |
 | `--top` | Positive maximum per section, default 10. |
+| `--c-hdr` | Fixed header and import cost per promoted lemma, default 4 lines. |
+| `--c-call` | Replacement cost per member, default 1 line. |
+| `--min-mdl-gain` | Minimum net gain in lines, default 1. Set to 0 to include ties. |
+| `--gamma` | Alias for `--min-mdl-gain`. If given together, the values must agree. |
 | `--exclude-name <csv>` | Replaces the default `main,solution` list. Use `--exclude-name ""` to disable name filtering. Surrounding whitespace is trimmed and duplicates are ignored. Empty items, dots and internal whitespace are errors. |
 | `--min-sim` | Finite threshold in (0, 1], default 0.45. |
 | `--scan-mode` | `auto` (default) scans all pairs below 256 eligible rows and uses `lsh` from 256 onward. Use `exact` for all pairs at any size or `lsh` to request indexing at any size. |
@@ -73,13 +77,23 @@ then the source path before #. Missing roots cannot seed or join a match.
    then scan remaining declarations. Every member must meet the threshold
    against the seed and come from a different root than the seed. Each
    declaration is used at most once. Worst-case comparisons are quadratic.
-4. Reuse counts distinct roots. Estimated savings equal total member lines
-   minus the shortest member. MDL equals reuse times savings. Rank each
-   section by descending MDL, reuse and savings, then ascending seed position.
+4. Score each group with at least two members using two-part minimum
+   description length (MDL). For `k` members totaling `T` lines, assume the
+   shortest body of `m` lines can replace every member. Pay for that body
+   and its header once, then charge one call per original site, including
+   the shortest member's site. The net gain is
+   `mdl_score = T - m - c_hdr - k * c_call`. Promote when
+   `mdl_score >= min_mdl_gain`. Rank each section by descending gain,
+   distinct roots (`reuse_count`) and gross savings (`est_lines_saved = T - m`),
+   then ascending cluster ID. Apply `--top` separately to each section.
 5. Recommend `tools/` if a majority are definitions, abbrevs or computational
    (decision primitives or at least two finite markers such as Fin, Bool and
    Finset.univ). Otherwise recommend `templates/` for an average of at least
    40 lines and `lemmas/` for smaller groups.
+
+Two three-line helpers save three gross lines but cost six lines in overhead
+at the defaults. Rejecting the pair prevents three lines of bloat. All MDL
+options must be nonnegative integers. Arithmetic overflow fails the scan.
 
 ## JSON schema v1
 
@@ -87,6 +101,12 @@ The object contains `schema_version`, `total_entries_read`, `eligible_entries`,
 `excluded_entries`, `min_similarity`, `top_limit`, and two ranked arrays,
 `new_candidates` and `already_in_lemmas_matches`. Empty arrays serialize as
 `[]`.
+
+The report records `c_hdr`, `c_call` and `min_mdl_gain`. Across both sections,
+before truncation, `rejected_bloat_clusters` counts negative gains and
+`prevented_bloat_lines` sums their absolute values. `rejected_tie_clusters`
+counts rejected zero gains and `rejected_below_threshold_clusters` counts
+positive gains below the minimum. Singletons contribute to none of these counts.
 
 Each cluster has `rank`, `cluster_id` (canonical seed position),
 `pattern_summary`, `already_in_lemmas`, `reuse_count`, `est_lines_saved`,

@@ -77,10 +77,43 @@ type completion struct {
 }
 
 type verdict struct {
+	Error       string            `json:"error"`
+	Stderr      string            `json:"stderr"`
+	Diagnostics []json.RawMessage `json:"diagnostics"`
+
 	OK        *bool    `json:"ok"`
 	Axioms    []string `json:"axioms"`
 	Clean     *bool    `json:"forbidden_constants_ok"`
 	Constants []string `json:"constants_used"`
+}
+
+func missingDiagnostic(value any) bool {
+	switch d := value.(type) {
+	case string:
+		return isMissingOleanMessage(d)
+	case map[string]any:
+		return missingDiagnostic(d["message"]) || missingDiagnostic(d["data"])
+	case []any:
+		for _, item := range d {
+			if missingDiagnostic(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (v verdict) missingOlean() bool {
+	if isMissingOleanMessage(v.Error) || isMissingOleanMessage(v.Stderr) {
+		return true
+	}
+	for _, raw := range v.Diagnostics {
+		var d any
+		if json.Unmarshal(raw, &d) == nil && missingDiagnostic(d) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v verdict) clean(forbidden []string) bool {
@@ -160,7 +193,6 @@ func (r *runner) try(t task, shot int, temp float64) (attempt, error) {
 				a.Check = *v.OK
 				if !a.Check || !a.Clean || !a.standard() {
 					a.Error = "check"
-					break
 				}
 			} else {
 				a.CertEnergy = energy
@@ -168,6 +200,14 @@ func (r *runner) try(t task, shot int, temp float64) (attempt, error) {
 				if !a.Cert {
 					a.Error = "certify"
 				}
+			}
+			if a.Error != "" {
+				if !*v.OK && v.missingOlean() {
+					// An unavailable environment invalidates even a prior successful check.
+					a.Check = false
+					a.Error = missingOlean
+				}
+				break
 			}
 		}
 	}

@@ -532,3 +532,165 @@ func TestRunHeadersAndConstants(t *testing.T) {
 		})
 	}
 }
+
+func TestSealImportPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		header string
+		keep   bool
+	}{
+		{"import FormalConjectures.ErdosProblems.P1\nimport FormalConjectures.ErdosProblems.«697»", false},
+		{"public import FormalConjectures.X", false},
+		{"private import Definitions.Y", false},
+		{"meta import OMAStatements.Z", false},
+		{"import all Theorems.W", false},
+		{"import MathlibExtra.Foo", false},
+		{"import Mathlib\npublic meta import all FormalConjectures.«697»\nprivate meta import Definitions.X", false},
+		{"public import Mathlib", true},
+		{"import Mathlib.Data.Nat.Basic", true},
+		{"import Sublemma.Algebra.SturmSign", true},
+		{"private meta import all Init.Core", true},
+		{"-- import FormalConjectures.X\n/- /- nested -/\nimport FormalConjectures.X\n-/", true},
+		{"def s := \"first\nimport FormalConjectures.X\nlast\"", true},
+	}
+	var pool []task
+	var want []string
+	for i, c := range cases {
+		id := fmt.Sprintf("t%02d", i)
+		pool = append(pool, task{ID: id, Statement: c.header + "\ntheorem " + id + " : True", Family: id, Prefix: id})
+		if c.keep {
+			want = append(want, id)
+		}
+	}
+	b, _ := json.Marshal(pool)
+	path := dir + "/suite"
+	args := []string{"seal", "-allow-small", "-candidates", put(t, dir+"/pool", string(b)), "-exclude-jsonl", put(t, dir+"/ex", negative), "-out-manifest", path}
+	for _, extra := range [][]string{nil, {"-allow-import-prefixes="}} {
+		wantExit(t, 0, append(args, extra...)...)
+		m, err := loadManifest(path)
+		raw, _ := os.ReadFile(path)
+		if err != nil || len(m.Tasks) != len(pool) || strings.Contains(string(raw), "seal_metadata") {
+			t.Fatal(err, string(raw))
+		}
+	}
+	for _, value := range []string{"Mathlib,,Init", " ", ",Init", "Mathlib, "} {
+		wantExit(t, 2, append(args, "-allow-import-prefixes", value)...)
+	}
+	// Overlap with a rejected candidate must not block sealing.
+	b, _ = json.Marshal(pool[0])
+	put(t, dir+"/ex", string(b))
+	wantExit(t, 0, append(args, "-allow-import-prefixes", " Mathlib,Init, Mathlib,Sublemma ")...)
+	m, err := loadManifest(path)
+	if err != nil || m.SealMetadata == nil {
+		t.Fatal(err, m)
+	}
+	var got []string
+	for _, task := range m.Tasks {
+		got = append(got, task.ID)
+	}
+	s := m.SealMetadata
+	if !slices.Equal(got, want) || !slices.Equal(s.Allow, []string{"Mathlib", "Init", "Sublemma"}) || s.Excluded != 7 ||
+		!slices.Equal(s.Top, []prefixCount{{"FormalConjectures", 3}, {"Definitions", 2}, {"MathlibExtra", 1}, {"OMAStatements", 1}, {"Theorems", 1}}) {
+		t.Fatal(got, s)
+	}
+	s.Allow = append(s.Allow, "Other")
+	b, _ = json.Marshal(m)
+	if _, err := pinned(b); err == nil {
+		t.Fatal("metadata outside pin")
+	}
+	for i, mutate := range []func(*sealMetadata){
+		func(s *sealMetadata) { s.Excluded = -1 },
+		func(s *sealMetadata) { s.Top[0].Prefix = " " },
+		func(s *sealMetadata) { s.Top[0].Count = 0 },
+		func(s *sealMetadata) { s.Allow[0] = "" },
+		func(s *sealMetadata) { s.Allow = []string{"Init"} },
+	} {
+		m, err := loadManifest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(m.SealMetadata)
+		m.Pin = m.hash()
+		b, _ := json.Marshal(m)
+		if _, err := pinned(b); err == nil {
+			t.Errorf("accepted repinned invalid metadata %d", i)
+		}
+	}
+}
+
+const missingObject = "object file '/.../697.olean' of module FormalConjectures.ErdosProblems.«697» does not exist"
+
+func TestScoreMissingOlean(t *testing.T) {
+	for _, tc := range []struct{ class, message string }{
+		{missingOlean, ""}, {missingObject, ""}, {"check", strings.ToUpper(missingObject)}, {"", "Unknown Module Prefix 'Foo'"},
+	} {
+		bad := good()
+		bad.Check, bad.Cert = false, false
+		bad.Error, bad.ErrorMessage = tc.class, tc.message
+		bad.ID = "bad"
+		raw, _ := json.Marshal(bad)
+		bad, err := parseAttempt(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := summarize([]attempt{bad}, nil)
+		if err != nil || r.ValidEvaluatedTasks != 0 || r.InfraMissingOlean != 1 || r.Total != 0 || r.Wh != nil || r.Efficiency != nil || r.Observed != nil || r.Apply != 0 || r.Pass1 != 0 || r.Pass4 != 0 || r.Pass != 0 {
+			t.Fatal(tc, r, err)
+		}
+		model := bad
+		model.ID, model.Error, model.ErrorMessage, model.Apply = "model", "check", "unknown identifier", false
+		other := model
+		other.ID, other.Shot, other.Clean, other.Axioms = "bad", 2, false, []string{"sorryAx"}
+		r, err = summarize([]attempt{other, good(), model, bad}, nil)
+		if err != nil || r.Tasks != 3 || r.Attempts != 4 || r.InfraMissingOlean != 1 || r.InfraMissingOleanAttempts != 1 || r.ValidEvaluatedTasks != 2 ||
+			r.Apply != .5 || r.Pass1 != .5 || r.Pass4 != .5 || r.Pass != .5 || r.Total != 6 || *r.Wh != 5 || *r.Observed != 6 || *r.Efficiency != 1.0/6 || r.Dup != 0 || r.Forbidden != 0 || r.Axioms != 0 {
+			t.Fatal(tc, r, err)
+		}
+		retry := good()
+		retry.ID, retry.Shot = "bad", 2
+		r, err = summarize([]attempt{bad, retry}, nil)
+		if err != nil || r.InfraMissingOlean != 0 || r.InfraMissingOleanAttempts != 1 || r.Total != 6 || r.Pass1 != 0 || r.Pass4 != 1 {
+			t.Fatal(r, err)
+		}
+		bad.Check = true
+		if err := bad.validate(); err == nil || err.Error() != "inconsistent verdict" {
+			t.Fatal(tc, err)
+		}
+		bad.Check = false
+		bad.GPU, bad.CPU = 1e308, 1e308
+		if _, err := summarize([]attempt{bad}, nil); err == nil {
+			t.Fatal("ignored overflow")
+		}
+	}
+}
+
+func TestRunMissingOlean(t *testing.T) {
+	for _, tc := range []struct{ phase, fields, want string }{
+		{"/check", `"diagnostics":["` + missingObject + `"]`, missingOlean},
+		{"/check", `"error":"Unknown module prefix F"`, missingOlean},
+		{"/certify", `"diagnostics":[{"data":{"message":"` + missingObject + `"}}]`, missingOlean},
+		{"/certify", `"stderr":"unknown module prefix F"`, missingOlean},
+		{"/check", `"diagnostics":[{"message":"unknown identifier"}]`, "check"},
+		{"/certify", `"diagnostics":[{"data":"type mismatch"}]`, "certify"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/chat":
+				fmt.Fprint(w, `{"choices":[{"message":{"content":"by trivial"}}]}`)
+			case tc.phase:
+				if tc.phase == "/certify" {
+					w.WriteHeader(422)
+				}
+				fmt.Fprintf(w, `{"ok":false,"axioms":[],%s}`, tc.fields)
+			default:
+				fmt.Fprint(w, `{"ok":true}`)
+			}
+		}))
+		r := runner{chat: server.URL + "/chat", lean: server.URL}
+		a, err := r.try(task{ID: "id", Statement: "theorem foo : True"}, 1, 0)
+		server.Close()
+		if err != nil || a.Error != tc.want || a.Cert || a.Check != (tc.want == "certify") {
+			t.Fatal(tc, a, err)
+		}
+	}
+}

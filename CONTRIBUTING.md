@@ -18,7 +18,7 @@ If you are not yet a collaborator or contributor, please start by opening an iss
 
 ## Standards for Lean 4 and tool contributions
 
-All contributions must meet the repository standards checked locally and by the `Palomar hygiene` (`ci.yml`) workflow:
+All contributions must meet the repository standards checked locally and by the `Sublemma CI` (`ci.yml`) workflow:
 
 - **License:** All contributions are licensed under [Apache-2.0](LICENSE).
 - **No `sorry` placeholders:** Lean 4 proofs and lemmas must be `sorry`-free (no `sorry`, `admit`, or `sorryAx`), except for the single `:= by sorry` statement stub in `proofs/*/Challenge.lean`.

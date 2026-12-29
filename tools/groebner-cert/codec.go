@@ -23,9 +23,18 @@ func array(v any, limit int) []any {
 }
 func unsigned(v any, limit int) int {
 	n, ok := v.(json.Number)
-	x, err := strconv.ParseUint(string(n), 10, 32)
-	require(ok && err == nil && x <= uint64(limit), "invalid unsigned integer")
-	return int(x)
+	if !ok || limit < 0 {
+		panic(failure("invalid unsigned integer"))
+	}
+	s := string(n)
+	if s == "" || (len(s) > 1 && s[0] == '0') || s[0] < '0' || s[0] > '9' {
+		panic(failure("invalid unsigned integer"))
+	}
+	x, err := strconv.Atoi(s)
+	if err != nil || x < 0 || x > limit {
+		panic(failure("invalid unsigned integer"))
+	}
+	return x
 }
 func order(v any) bool {
 	require(v == "lex" || v == "grevlex", "invalid order")
@@ -45,7 +54,11 @@ func (r *ring) parse(v any) poly {
 		require(len(e) == r.n, "exponent width")
 		var a mon
 		for i, x := range e {
-			a[i] = uint16(unsigned(x, maxDegree))
+			val := unsigned(x, maxDegree)
+			if val < 0 || val > maxDegree {
+				panic(failure("degree limit"))
+			}
+			a[i] = uint16(val)
 		}
 		require(degree(a) <= maxDegree && (len(p) == 0 || r.cmp(prev, a) > 0), "degree limit or noncanonical order")
 		prev = a

@@ -1,4 +1,4 @@
-// Command escalation-sched computes exact inspection and restart policies.
+// Command escalation-sched computes exact inspection, routing and restart policies.
 package main
 
 import (
@@ -88,10 +88,10 @@ func decode(data []byte, dst any) error {
 
 func run(args []string, in io.Reader) (any, error) {
 	if len(args) == 0 {
-		return nil, errors.New("expected weitzman, luby or simulate")
+		return nil, errors.New("expected weitzman, luby, simulate or ucb")
 	}
 	mode := args[0]
-	if mode != "weitzman" && mode != "luby" && mode != "simulate" {
+	if mode != "weitzman" && mode != "luby" && mode != "simulate" && mode != "ucb" {
 		return nil, errors.New("unknown command")
 	}
 	f := flag.NewFlagSet(mode, flag.ContinueOnError)
@@ -138,6 +138,13 @@ func run(args []string, in io.Reader) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if mode == "ucb" {
+		var s ucbSpec
+		if err := decode(data, &s); err != nil {
+			return nil, err
+		}
+		return replayUCB(s, 4096)
 	}
 	if mode == "simulate" {
 		var keys map[string]json.RawMessage

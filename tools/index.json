@@ -184,7 +184,7 @@
       "domain": "probability",
       "verify_mode": "none",
       "input_format": "json_spec",
-      "keywords": ["Weitzman", "Pandora box", "Luby", "universal restarts", "optimal stopping"],
+      "keywords": ["Weitzman", "Pandora box", "Luby", "universal restarts", "optimal stopping", "UCB", "cost-aware routing"],
       "lean_constants": [],
       "invoke_template": "go run ./escalation-sched weitzman --in {spec}"
     },

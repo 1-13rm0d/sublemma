@@ -130,6 +130,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 				return fmt.Errorf("--serve cannot be combined with --%s", name)
 			}
 		}
+		if err := validateServeAddr(*serveAddr); err != nil {
+			return err
+		}
 	}
 	if *indexPath != "" && (len(catalogs) > 0 || *templatesDir != "") {
 		return errors.New("--index cannot be combined with --catalog or --templates-dir")

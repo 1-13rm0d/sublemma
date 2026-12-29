@@ -41,11 +41,34 @@ func (ln *socketListener) Close() error {
 	return nil
 }
 
-func listenLocal(addr string) (net.Listener, error) {
+func validateServeAddr(addr string) error {
 	if path, unix := strings.CutPrefix(addr, "unix:"); unix {
 		if path == "" || strings.HasPrefix(path, "@") || strings.ContainsRune(path, 0) || filepath.Clean(path) != path {
-			return nil, errors.New("expected a clean Unix socket path")
+			return errors.New("expected a clean Unix socket path")
 		}
+		return nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return fmt.Errorf("invalid port %q", port)
+	}
+	if host != "localhost" {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.IsLoopback() {
+			return errors.New("--serve requires a loopback address")
+		}
+	}
+	return nil
+}
+
+func listenLocal(addr string) (net.Listener, error) {
+	if err := validateServeAddr(addr); err != nil {
+		return nil, err
+	}
+	if path, unix := strings.CutPrefix(addr, "unix:"); unix {
 		// Inspect each ancestor before descending. Bind itself fails if the leaf exists.
 		var dirs []string
 		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
@@ -80,19 +103,6 @@ func listenLocal(addr string) (net.Listener, error) {
 			return nil, errors.New("socket path changed during bind")
 		}
 		return &socketListener{ln, path, created}, nil
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return nil, fmt.Errorf("invalid port %q", port)
-	}
-	if host != "localhost" {
-		ip, err := netip.ParseAddr(host)
-		if err != nil || !ip.IsLoopback() {
-			return nil, errors.New("--serve requires a loopback address")
-		}
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

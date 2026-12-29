@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | [abundance-tree-cert](abundance-tree-cert/) | Go | Search bounded prime factorizations and certify divisor-sum exclusions. |
 | [additive-order-cert](additive-order-cert/) | Go | Exact branch-and-bound enumerator and checker for finite additive orders on subsets (`weights`, `amp`, `binary`, `enum`, `md`, `pair-shift`, `cyclic`). |
+| [alpha-dag](alpha-dag/) | Go | Check alpha equivalence, share identical subterms, and verify canonical constant/application DAGs. |
 | [arith-witness](arith-witness/) | Go | Bounded exact integer witness and counterexample search with Lean 4 certificate output. |
 | [bohr-layercake-cert](bohr-layercake-cert/) | Go | Exact certifier for explicit Brun–Titchmarsh / layer-cake divisor-sum bounds (`erdos:825` Lemma G'). |
 | [catalog-export](catalog-export/) | Go (Python 3 with sqlite3 for DB input) | Read-only normalized JSONL declaration catalog exporter for `sublemma/lemmas/`, `sublemma/proofs/`, and `mathstore.db`. |

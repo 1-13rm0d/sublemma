@@ -24,6 +24,17 @@
       "invoke_template": "go run ./additive-order-cert weights -w {weights}"
     },
     {
+      "name": "alpha-dag",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "logic",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["alpha equivalence", "de bruijn", "minimal dag", "hash consing", "canonical term"],
+      "lean_constants": [],
+      "invoke_template": "go run ./alpha-dag canonicalize -in {spec}"
+    },
+    {
       "name": "arith-witness",
       "lang": "go",
       "role": "certifier",

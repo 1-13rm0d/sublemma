@@ -173,7 +173,7 @@
       "domain": "logic",
       "verify_mode": "lean_core",
       "input_format": "json_spec",
-      "keywords": ["congruence closure", "e-graph", "ground equality", "term rewriting"],
+      "keywords": ["congruence closure", "e-graph", "ground equality", "term rewriting", "commutativity", "associative-commutative"],
       "lean_constants": ["Eq.trans", "congr", "Sublemma.Logic.CongruenceCert.checkCert_sound"],
       "invoke_template": "go run ./egraph-cert -mode solve -spec {spec}"
     },

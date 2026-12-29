@@ -170,3 +170,154 @@ func TestBoundaries(t *testing.T) {
 		t.Fatal("accepted repeated flag")
 	}
 }
+
+const (
+	ucbArms  = `[{"id":"z","execution_wh":"1","verification_wh":"0"},{"id":"a","execution_wh":"0","verification_wh":"1"}]`
+	ucbInit  = `{"id":"z","reward":"0"},{"id":"a","reward":"0"}`
+	ucbInput = `{"budget_wh":"3","arms":` + ucbArms + `,"history":[` + ucbInit + `]}`
+)
+
+func TestUCBReplay(t *testing.T) {
+	for _, tc := range []struct{ input, action, id, cost, left string }{
+		{ucbInput, "pull", "z", "1", "1"},
+		{strings.Replace(ucbInput, `"a","reward":"0"`, `"a","reward":"1e-100"`, 1), "pull", "a", "1", "1"},
+		{strings.Replace(ucbInput, ucbInit, ucbInit+`,{"id":"z","reward":"0"}`, 1), "stop", "a", "1", "0"},
+	} {
+		got := cli(t, "ucb --in -", tc.input)
+		if len(got) != 4 || got["action"] != tc.action || got["id"] != tc.id || got["cost_wh"] != tc.cost || got["remaining_wh"] != tc.left {
+			t.Fatal(got)
+		}
+	}
+	// The later two arms tie above the first. Array order wins over lexical order.
+	three := strings.NewReplacer(`"arms":[`, `"arms":[{"id":"b","execution_wh":"1","verification_wh":"0"},`,
+		`"history":[`, `"history":[{"id":"b","reward":"0"},`, `"reward":"0"`, `"reward":"1"`).Replace(ucbInput)
+	if got := cli(t, "ucb", three); got["id"] != "z" {
+		t.Fatal(got)
+	}
+	// z wins at t=3 even though only a fits.
+	partial := strings.NewReplacer(`"3"`, `"3.5"`, `"execution_wh":"1"`, `"execution_wh":"1.5"`, `"z","reward":"0"`, `"z","reward":"1"`).Replace(ucbInput)
+	got := cli(t, "ucb -in -", partial)
+	if got["action"] != "stop" || got["id"] != "z" || got["cost_wh"] != "3/2" || got["remaining_wh"] != "1" {
+		t.Fatal(got)
+	}
+}
+
+func TestUCBPrecision(t *testing.T) {
+	input := strings.Replace(ucbInput, `"execution_wh":"1"`, `"execution_wh":"1.0000000000000000000000001"`, 1)
+	var s ucbSpec
+	if err := decode([]byte(input), &s); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := replayUCB(s, 64); got != nil || err == nil || !strings.Contains(err.Error(), "precision") {
+		t.Fatal(got, err)
+	}
+	if got := cli(t, "ucb", input); got["id"] != "a" {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct{ x, lo, hi string }{
+		{"0", "0", "0"}, {"1/4", "1/2", "1/2"}, {"1/3", "1/2", "3/4"}, {"1/2", "1/2", "3/4"}, {"17/64", "1/2", "3/4"},
+	} {
+		x, err := parse(tc.x)
+		if err != nil || gridSqrt(x, 2, false).RatString() != tc.lo || gridSqrt(x, 2, true).RatString() != tc.hi {
+			t.Fatal(tc)
+		}
+	}
+}
+
+func TestUCBReject(t *testing.T) {
+	reject := func(args, input string) {
+		t.Helper()
+		if got, err := run(strings.Fields(args), strings.NewReader(input)); err == nil || got != nil {
+			t.Errorf("accepted %s %s: %v", args, input, got)
+		}
+	}
+	for _, args := range []string{"-in - --in -", "-in=", "-in", "extra", "--step 1"} {
+		reject("ucb "+args, ucbInput)
+	}
+	for _, pair := range [][2]string{
+		{`"budget_wh":"3",`, ""}, {`"arms":` + ucbArms + ",", ""}, {`,"history":[` + ucbInit + "]", ""},
+		{`"3"`, "null"}, {ucbArms, "null"}, {"[" + ucbInit + "]", "null"},
+		{`"3"`, `"1"`}, {`"3"`, "100"}, {`"3"`, "false"},
+		{ucbArms, "[]"}, {ucbArms, `[{"id":"z","execution_wh":"1","verification_wh":"0"}]`},
+		{`"execution_wh":"1",`, ""}, {`,"verification_wh":"0"`, ""},
+		{`"execution_wh":"0"`, `"execution_wh":"-1/2"`},
+		{`"execution_wh":"1"`, `"execution_wh":"0"`},
+		{`"execution_wh":"1"`, `"execution_wh":1`},
+		{`"verification_wh":"0"`, `"verification_wh":"-1/2"`},
+		{`"verification_wh":"0"`, `"verification_wh":true`},
+		{`"id":"z",`, ""}, {`"a"`, `"z"`},
+		{"budget_wh", "Budget_wh"}, {"reward", "Reward"}, {"arms", `extra":0,"arms`}, {"reward", `reward":"1","reward`},
+		{ucbInit, `{"id":"z"}`}, {ucbInit, `{"reward":"0"}`},
+		{ucbInit, `{"id":"a","reward":"0"}`}, {ucbInit, `{"id":"unknown","reward":"0"}`},
+		{ucbInit, ucbInit + `,{"id":"a","reward":"0"}`}, {ucbInit, ucbInit + "," + ucbInit},
+	} {
+		reject("ucb", strings.Replace(ucbInput, pair[0], pair[1], 1))
+	}
+	for _, id := range []string{"", "A", "1a", "a-b", "a b", "é"} {
+		reject("ucb", strings.ReplaceAll(ucbInput, `"z"`, fmt.Sprintf("%q", id)))
+	}
+	for _, value := range []string{`"-1/10"`, `"11/10"`, `"-1"`, `"2"`, `"1/0"`, `"bad"`, "0.5", "true", "null", "{}", "[]"} {
+		reject("ucb", strings.Replace(ucbInput, `"reward":"0"`, `"reward":`+value, 1))
+	}
+}
+
+func TestUCBFrontier9(t *testing.T) {
+	const spec = `{"budget_wh":"100","arms":[
+ {"id":"expensive","execution_wh":"9","verification_wh":"1"},
+ {"id":"cheap","execution_wh":"1/2","verification_wh":"1/2"}],"history":[%s]}`
+	var history []string
+	counts := map[string]int{}
+	for step := 0; ; step++ {
+		got := cli(t, "ucb", fmt.Sprintf(spec, strings.Join(history, ",")))
+		id, reward := "cheap", "1/2"
+		if step == 0 {
+			id, reward = "expensive", "3/4"
+		}
+		if got["id"] != id {
+			t.Fatal(step, got)
+		}
+		if got["action"] == "stop" {
+			if got["remaining_wh"] != "0" {
+				t.Fatal(got)
+			}
+			break
+		}
+		if step >= 91 || got["action"] != "pull" {
+			t.Fatal(step, got)
+		}
+		counts[id]++
+		history = append(history, fmt.Sprintf(`{"id":%q,"reward":%q}`, id, reward))
+	}
+	loss := func(expensive, cheap int) rat {
+		return num(50).sub(num(int64(expensive)).mul(num(3)).div(num(4))).sub(num(int64(cheap)).div(num(2)))
+	}
+	e, c := counts["expensive"], counts["cheap"]
+	// Cost-blind UCB1 uses unit costs for selection but pays real costs.
+	states := []ucbState{{cost: num(1), sum: num(0)}, {cost: num(1), sum: num(0)}}
+	costs := []int{10, 1}
+	rewards := []rat{num(3).div(num(4)), num(1).div(num(2))}
+	left := 100
+	for step := 0; ; step++ {
+		i := step
+		if step >= len(states) {
+			var err error
+			i, err = selectUCB(states, step+1, 4096)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if costs[i] > left {
+			break
+		}
+		left -= costs[i]
+		states[i].sum = states[i].sum.add(rewards[i])
+		states[i].count++
+	}
+	if states[0].count != 9 || states[1].count != 6 || left != 4 {
+		t.Fatal(states, left)
+	}
+	blind := num(50).sub(states[0].sum).sub(states[1].sum)
+	if e != 1 || c != 90 || loss(e, c).RatString() != "17/4" || blind.RatString() != "161/4" || loss(e, c).cmp(blind) >= 0 {
+		t.Fatal(counts, loss(e, c), blind)
+	}
+}

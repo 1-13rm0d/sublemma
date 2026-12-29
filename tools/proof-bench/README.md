@@ -47,10 +47,24 @@ The inference scans the header followed by SFT `failed_code` and
 inference is ambiguous. ID-only holdouts need enrichment for a four-axis
 audit. Extra dataset fields are ignored.
 
-Any collision inside the pool or with exclusions fails before selection.
-Repeated training examples are allowed. Exit 0 means clean, 1 signals overlap,
-and 2 signals a usage, input or I/O error. JSON reports count matching axes
-and identify both tasks. Sealing takes the first `-size` tasks in ID order
+`check-leak` exits 1 if any target matches an exclusion on any of the four
+axes. Otherwise it exits 0, even when targets share a family or module.
+Repeated training examples are allowed. Usage, input and I/O errors exit 2.
+
+`check-leak -json` counts one match per target per matching axis in each
+comparison. A target can contribute to both counts on the same axis.
+
+- `blocklist_overlap` counts matches against `-exclude-jsonl` and determines
+  the leak verdict.
+- `intra_target_overlap` counts repeats within the combined targets in ID
+  order. Three targets sharing a family contribute two family matches.
+- `overlap` remains the sum of both counts and can be positive on exit 0.
+- `matches` remains an array of objects with `axis`, `target` and `other`.
+  The first `intra_target_overlap` entries identify the previous matching
+  target as `other`. The remaining entries identify the last matching exclusion.
+
+`seal` still exits 1 for any collision inside the pool or with exclusions
+before selection. Sealing takes the first `-size` tasks in ID order
 (default 350, range 300–400), then selects `-canary-size` IDs (default 24)
 round-robin across sorted strata (`stratum`, then `tier`, then `default`).
 For fixtures, `-allow-small` permits fewer than 300 and clips omitted sizes

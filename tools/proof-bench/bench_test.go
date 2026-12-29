@@ -93,38 +93,44 @@ func TestCheckLeakCounts(t *testing.T) {
 			targets := put(t, dir+"/targets", candidate+"\n"+string(second))
 			args := []string{"check-leak", "-targets", targets, "-exclude-jsonl", block}
 			wantExit(t, tc.exit, args...)
-			out, err := os.Create(dir + "/report")
-			if err != nil {
-				t.Fatal(err)
-			}
-			func() {
-				prev := os.Stdout
-				os.Stdout = out
-				defer func() { os.Stdout = prev }()
-				wantExit(t, tc.exit, append(args, "-json")...)
-			}()
-			if err := out.Close(); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(out.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			var report struct {
-				Blocked *int  `json:"blocklist_overlap"`
-				Intra   *int  `json:"intra_target_overlap"`
-				Overlap int   `json:"overlap"`
-				Matches []hit `json:"matches"`
-			}
-			if err := json.Unmarshal(data, &report); err != nil {
-				t.Fatal(err)
-			}
-			if report.Blocked == nil || *report.Blocked != tc.blocked ||
-				report.Intra == nil || *report.Intra != tc.intra ||
-				report.Overlap != tc.blocked+tc.intra || len(report.Matches) != report.Overlap {
-				t.Fatalf("want blocklist=%d intra=%d, got %s", tc.blocked, tc.intra, data)
-			}
+			checkLeakJSON(t, args, tc.exit, tc.blocked, tc.intra)
 		})
+	}
+}
+
+func checkLeakJSON(t *testing.T, args []string, exit, blocked, intra int) {
+	t.Helper()
+	dir := t.TempDir()
+	out, err := os.Create(dir + "/report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		prev := os.Stdout
+		os.Stdout = out
+		defer func() { os.Stdout = prev }()
+		wantExit(t, exit, append(args, "-json")...)
+	}()
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Blocked *int  `json:"blocklist_overlap"`
+		Intra   *int  `json:"intra_target_overlap"`
+		Overlap int   `json:"overlap"`
+		Matches []hit `json:"matches"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Blocked == nil || *report.Blocked != blocked ||
+		report.Intra == nil || *report.Intra != intra ||
+		report.Overlap != blocked+intra || len(report.Matches) != report.Overlap {
+		t.Fatalf("want blocklist=%d intra=%d, got %s", blocked, intra, data)
 	}
 }
 
@@ -693,4 +699,96 @@ func TestRunMissingOlean(t *testing.T) {
 			t.Fatal(tc, a, err)
 		}
 	}
+}
+
+func TestBlankModulePrefix(t *testing.T) {
+	for _, tc := range []struct{ name, prefix, axis string }{
+		{"empty", "", ""}, {"whitespace", " \t\u2003", ""}, {"shared", "A", "module_prefix"},
+		{"id", "", "task_id"}, {"hash", "", "statement_sha256"}, {"family", "", "family"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := task{ID: "a", Statement: "True", Hash: digest("True"), Family: "alpha", Prefix: tc.prefix}
+			b := task{ID: "b", Statement: "False", Hash: digest("False"), Family: "beta", Prefix: tc.prefix}
+			switch tc.axis {
+			case "task_id":
+				// The .lean suffix alone leaves no inferred module from the ID.
+				a.ID, b.ID = ".lean", ".lean"
+			case "statement_sha256":
+				b.Hash, b.Statement = a.Hash, a.Statement
+			case "family":
+				b.Family = a.Family
+			}
+			var want []hit
+			if tc.axis != "" {
+				want = []hit{{tc.axis, b.ID, a.ID}}
+			}
+			for _, got := range [][]hit{compare([]task{a, b}, nil), compare([]task{b}, []task{a})} {
+				if !slices.Equal(got, want) {
+					t.Errorf("got %v want %v", got, want)
+				}
+			}
+			if tc.axis == "module_prefix" {
+				padded := b
+				padded.Prefix = " A "
+				if hits := compare([]task{a, padded}, nil); len(hits) != 0 {
+					t.Errorf("distinct nonblank prefixes matched: %v", hits)
+				}
+			}
+			dir := t.TempDir()
+			targets, _ := json.Marshal([]task{a, b})
+			excluded, _ := json.Marshal(task{ID: "c", Statement: "Prop", Family: "gamma", Prefix: tc.prefix})
+			args := []string{"check-leak", "-targets", put(t, dir+"/targets", string(targets)), "-exclude-jsonl", put(t, dir+"/block", string(excluded))}
+			if tc.axis == "module_prefix" {
+				checkLeakJSON(t, args, 1, 2, 1)
+			} else {
+				checkLeakJSON(t, args, 0, 0, len(want))
+			}
+		})
+	}
+}
+
+func TestStatementHashDiagnostics(t *testing.T) {
+	const statement = "theorem /- note -/ foo  :   True := by"
+	canonical := digest("theorem foo : True")
+	check := func(t *testing.T, stmt, hash string, want ...string) {
+		t.Helper()
+		a := task{ID: "a", Family: "alpha", Prefix: "A", Statement: stmt, Hash: hash}
+		data, _ := json.Marshal(a)
+		_, sourceErr := source(data)
+		m := manifest{Tasks: []task{a}, Canary: []string{a.ID}}
+		m.Pin = m.hash()
+		data, _ = json.Marshal(m)
+		_, pinErr := pinned(data)
+		for name, err := range map[string]error{"source": sourceErr, "pinned": pinErr} {
+			if len(want) == 0 {
+				if err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+				continue
+			}
+			rule := []string{"statement_sha256", "SHA-256", "canonicalized Lean statement",
+				"comments stripped", "trailing ':=' / ':= by' removed", "whitespace collapsed to single spaces"}
+			for _, part := range append(rule, want...) {
+				if err == nil || !strings.Contains(err.Error(), part) {
+					t.Errorf("%s: expected %q in %v", name, part, err)
+					break
+				}
+			}
+		}
+	}
+	for name, hash := range map[string]string{
+		"uppercase": strings.ToUpper(canonical),
+		"short":     canonical[1:],
+		"long":      canonical + "0",
+		"prefix":    "sha256:" + canonical,
+		"nonhex":    "g" + canonical[1:],
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, stmt := range []string{statement, ""} {
+				check(t, stmt, hash, "64 lowercase hex characters")
+			}
+		})
+	}
+	check(t, statement, digest(statement), "mismatch", "got "+digest(statement), "expected "+canonical)
+	check(t, statement, canonical)
 }

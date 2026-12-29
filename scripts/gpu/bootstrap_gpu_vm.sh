@@ -71,7 +71,7 @@ else
     root=${VENV_ROOT:-"$HOME/.venvs"}
     [[ $root == /* ]] || die "VENV_ROOT must be absolute"
     run sudo apt-get update
-    run sudo apt-get install -y python3.12-dev python3.12-venv
+    run sudo apt-get install -y python3.12-dev g++ python3.12-venv
     run python3.12 -m venv --system-site-packages "$root/train"
     run "$root/train/bin/python" -m pip install transformers==4.49.0 peft==0.14.0 datasets==3.2.0 numpy scipy
     run "$root/train/bin/python" -c 'import torch; print(torch.__version__)'

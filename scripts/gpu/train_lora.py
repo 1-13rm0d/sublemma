@@ -356,6 +356,7 @@ def verify_export(directory):
 
 
 def run_torch_training(args):
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     from peft import LoraConfig, get_peft_model
     from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments, set_seed
@@ -679,8 +680,8 @@ def main():
     ap.add_argument("--resume-from-checkpoint", default=None)
     ap.add_argument("--max-seq-len", type=int, default=2048)
     ap.add_argument("--epochs", type=float, default=2.0)
-    ap.add_argument("--batch-size", type=int, default=2)
-    ap.add_argument("--grad-accum", type=int, default=8)
+    ap.add_argument("--batch-size", type=int, default=1)
+    ap.add_argument("--grad-accum", type=int, default=16)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--warmup-steps", type=int, default=50)
     ap.add_argument("--save-steps", type=int, default=100)

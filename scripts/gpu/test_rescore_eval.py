@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -14,6 +15,63 @@ spec.loader.exec_module(ev)
 
 def arguments(*flags):
     return ev.build_parser().parse_args(["--model-name", "test", "--out-dir", ".", *flags])
+
+
+class SliceSelectionTests(unittest.TestCase):
+    def test_selected_inputs_runs_and_summaries(self):
+        a = {"all": {"count": 60}}
+        b = {"all": {"count": 100}, "canary_24": {"count": 24}}
+        for flags, expected_a, expected_b in [
+            ([], a, b),
+            (["--skip-slice-a"], None, b),
+            (["--skip-slice-b"], a, None),
+        ]:
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as out:
+                repairs = Path(out, "test.jsonl")
+                manifest = Path(out, "manifest.json")
+                # Leave skipped inputs absent so opening either one fails.
+                if expected_a:
+                    repairs.write_text("", encoding="utf-8")
+                if expected_b:
+                    manifest.write_text('{"tasks": []}', encoding="utf-8")
+                argv = ["rescore_eval", "--model-name", "test", "--out-dir", out,
+                        "--test-jsonl", str(repairs), "--manifest-v2", str(manifest), *flags]
+                results = {"slice_a_repair_60": expected_a, "slice_b_bench_v2_100": expected_b}
+                with (
+                    patch("sys.argv", argv),
+                    patch("sys.stdout", new_callable=io.StringIO) as stdout,
+                    patch.object(ev, "run_slice", side_effect=lambda label, *args: results[label]) as run,
+                ):
+                    ev.main()
+                self.assertEqual([call.args[0] for call in run.call_args_list],
+                                 [label for label, result in results.items() if result])
+                saved = Path(out, "combined_summary.json").read_text(encoding="utf-8")
+                self.assertEqual(json.loads(saved), {
+                    "model": "test", "slice_a": expected_a, "slice_b": expected_b,
+                })
+                printed = stdout.getvalue().split("=== COMBINED SUMMARY ===")[-1]
+                self.assertEqual(json.loads(printed), {
+                    "model": "test",
+                    "slice_a_all": a["all"] if expected_a else None,
+                    "slice_b_all": b["all"] if expected_b else None,
+                    "slice_b_canary": b["canary_24"] if expected_b else None,
+                })
+
+    def test_cannot_skip_both(self):
+        argv = ["rescore_eval", "--model-name", "test", "--out-dir", ".",
+                "--skip-slice-a", "--skip-slice-b"]
+        with (
+            patch("sys.argv", argv),
+            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+            patch.object(ev, "open", create=True) as opened,
+            patch.object(ev, "run_slice") as run,
+            self.assertRaises(SystemExit) as error,
+        ):
+            ev.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("cannot skip both slices", stderr.getvalue())
+        opened.assert_not_called()
+        run.assert_not_called()
 
 
 class DurationTests(unittest.TestCase):

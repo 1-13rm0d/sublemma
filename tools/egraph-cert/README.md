@@ -1,7 +1,8 @@
 # egraph-cert
 
 Prove ground equalities from equations over constants and a binary application
-operation. Encode a curried term `f a b` as `App(App(f,a),b)`. Supply each
+operation, optionally with commutative and associative-commutative (AC)
+operators. Encode a curried term `f a b` as `App(App(f,a),b)`. Supply each
 ground rewrite instance as an assumption. The solver performs no matching or
 quantifier instantiation.
 
@@ -41,6 +42,36 @@ application references two strictly earlier nodes. Assumptions and the goal
 are ordered pairs of node indices. Use an empty array for no assumptions.
 Inputs are strict JSON up to 16 MiB with exact, case-sensitive fields.
 
+Legacy inputs omit both operator counts. Extended inputs require both
+`comm_ops` and `ac_ops`, nonnegative integers preserved in the certificate
+even when zero. Each count defines a separate namespace starting at zero.
+Each node has exactly one constructor. In addition to `const` and `app`,
+extended inputs support the following constructors.
+
+- `{"comm":[op,x,y]}` applies a commutative binary operator with
+  `0 <= op < comm_ops`. Swapping children is allowed. Regrouping is not.
+- `{"ac":[op,[x0,x1,...]]}` applies an operator with `0 <= op < ac_ops`
+  to at least two children. Flatten each same-operator expression before
+  encoding it. A direct AC child with the same operator is invalid.
+  Different operators may nest. Every child must be a strictly earlier
+  node for both constructors.
+
+For example, the following goal permutes three slots while preserving
+both copies of `a`.
+
+```json
+{
+  "comm_ops": 0, "ac_ops": 1,
+  "nodes": [{"const":"a"}, {"const":"b"}, {"ac":[0,[0,0,1]]}, {"ac":[0,[1,0,0]]}],
+  "assumptions": [], "goal": [2,3]
+}
+```
+
+The solver compares flat multisets of equal arity. It does not expand
+children through equations or generate new groupings. Use Go verification
+for extended certificates. `-emit-lean` rejects every extended input,
+including two zero counts. Lean emission and reflection cover legacy inputs only.
+
 Solve adds `proof_steps` and a step index `root` to the input. Each step is
 a single-key object. The verifier computes both endpoints of every step,
 including unused ones, and requires the root pair to equal the ordered goal.
@@ -52,18 +83,27 @@ including unused ones, and requires the root pair to equal the ordered goal.
 | `{"Symm":[p]}` | Reverse step `p`. |
 | `{"Trans":[p,q]}` | Compose steps with matching middle endpoints. |
 | `{"Cong":[u,v,pf,px]}` | Given `pf : f = g` and `px : x = y`, require nodes `u = App(f,x)` and `v = App(g,y)`. |
+| `{"Comm":[u,v,i0,i1,p0,p1]}` | Same commutative operator, with two matched slots. |
+| `{"ACPerm":[u,v,i0,...,iK,p0,...,pK]}` | Same AC operator and equal arity k, with K = k − 1. |
+
+Both permutation rules require exactly 2 + 2k arguments. The k indices
+must use each slot of `v` exactly once. Proof `p_h` must establish the
+ordered pair from child h of `u` to child i_h of `v`.
 
 All proof dependencies must precede the step. Replay takes linear time in
-nodes, assumptions and steps. The bare-Init [reflection module](../../lemmas/Sublemma/Logic/CongruenceCert.lean)
-uses the same constructor arguments. Its `checkCert_sound` proves that
+the certificate size. The bare-Init [reflection module](../../lemmas/Sublemma/Logic/CongruenceCert.lean)
+uses the legacy constructor arguments. Its `checkCert_sound` proves that
 acceptance implies the goal under any interpretation satisfying the assumptions.
 
 ## Construction
 
-The signature table indexes applications by the representatives of both
-children. Merging by combined class and use-list size doubles the weight
+The signature table keys on the constructor, operator and child representatives.
+Applications preserve order. Commutative and AC nodes sort by representative,
+breaking ties by original slot for deterministic matching. Only representatives
+enter the child tuple. Merging by combined class and use-list size doubles the weight
 behind each moved entry. With expected constant-time table operations,
-closure costs O(m + N log N) for m assumptions and N nodes.
+legacy closure costs O(m + N log N) for m assumptions and N nodes.
+Variable-arity nodes also incur sorting costs whenever reindexed.
 
 A separate uncompressed forest records successful merges. Class lengths
 select the smaller proof tree in constant time. Reversing its attachment

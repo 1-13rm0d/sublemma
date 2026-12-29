@@ -65,7 +65,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("egraph-cert", flag.ContinueOnError)
 	mode := fs.String("mode", "solve", "solve or verify")
 	spec := fs.String("spec", "-", "JSON file or - for stdin")
-	lean := fs.Bool("emit-lean", false, "emit a standalone Lean theorem in solve mode")
+	lean := fs.Bool("emit-lean", false, "emit a standalone Lean theorem for legacy solve inputs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -85,7 +85,10 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err := c.problem.validate(); err != nil {
 			return err
 		}
-		c, err = closeTerms(c.problem).prove(c.Goal)
+		if *lean && c.CommOps != nil {
+			return errors.New("-emit-lean supports legacy inputs only (omit comm_ops and ac_ops)")
+		}
+		c.certificate, err = closeTerms(c.problem).prove(c.Goal)
 		if err != nil {
 			return err
 		}

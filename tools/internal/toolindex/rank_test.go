@@ -46,31 +46,60 @@ func TestRankSmokeSuite(t *testing.T) {
 }
 
 func TestRankRolesAndOrder(t *testing.T) {
-	idx := catalog(t)
+	t.Run("fixture", func(t *testing.T) {
+		idx := &Index{Tools: []ToolEntry{
+			{Name: "prove", Role: "certifier"},
+			{Name: "filter", Role: "screen"},
+			{Name: "refute", Role: "falsifier"},
+			{Name: "verify", Role: "checker"}, // Unknown to the catalog schema.
+			{Name: "support", Role: "library"},
+			{Name: "convert", Role: "utility"},
+		}}
+		checkRankRolesAndOrder(t, idx, []string{"prove", "filter", "refute"})
+	})
+
+	t.Run("catalog", func(t *testing.T) {
+		idx := catalog(t)
+		var dispatchable []string
+		for _, tool := range idx.Tools {
+			if IsDispatchable(tool.Role) {
+				dispatchable = append(dispatchable, tool.Name)
+			}
+		}
+		checkRankRolesAndOrder(t, idx, dispatchable)
+	})
+}
+
+func checkRankRolesAndOrder(t *testing.T, idx *Index, dispatchable []string) {
+	t.Helper()
+	// Match every tool so only role filtering can exclude a result.
 	var names []string
 	for _, tool := range idx.Tools {
 		names = append(names, tool.Name)
 	}
 	q := Query{Text: strings.Join(names, " ")}
-	blocked := []string{"certkern", "physics-cert-pack", "catalog-export", "consolidate-scan", "premise-search", "sublemma-t0"}
 	for _, include := range []bool{false, true} {
 		q.IncludeNonDispatchable = include
-		want := ranked(t, idx, q, len(names))
-		var actual []string
-		for _, r := range want {
-			actual = append(actual, r.Tool.Name)
+		want := dispatchable
+		if include {
+			want = names
 		}
-		for _, n := range names {
-			if slices.Contains(actual, n) != (include || !slices.Contains(blocked, n)) {
-				t.Errorf("include=%v: unexpected membership for %s", include, n)
-			}
+		baseline := ranked(t, idx, q, len(names))
+		var got []string
+		for _, r := range baseline {
+			got = append(got, r.Tool.Name)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("include=%v: got %v, want %v", include, got, want)
 		}
 		rng := rand.New(rand.NewSource(37))
 		for i := 0; i < 20; i++ {
-			if !reflect.DeepEqual(want, ranked(t, idx, q, len(names))) {
-				t.Fatal("unstable ranking")
-			}
 			rng.Shuffle(len(idx.Tools), func(i, j int) { idx.Tools[i], idx.Tools[j] = idx.Tools[j], idx.Tools[i] })
+			if !reflect.DeepEqual(baseline, ranked(t, idx, q, len(names))) {
+				t.Fatalf("include=%v: unstable ranking after shuffle %d", include, i+1)
+			}
 		}
 	}
 }

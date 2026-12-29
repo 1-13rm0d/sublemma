@@ -1,0 +1,189 @@
+import ctypes
+import os
+from pathlib import Path
+import shlex
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().with_name("serve_vllm.sh")
+QUERY = ["--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+
+
+class ServeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pid = self.root / "server.pid"
+        self.log = self.root / "server log"
+        self.smi = self.root / "mock smi"
+        self.env = {"PATH": f"{self.root}:{os.environ['PATH']}", "TMPDIR": str(self.root),
+                    "NVIDIA_SMI_BIN": str(self.smi)}
+
+    def invoke(self, *args, ok=True, **env):
+        result = subprocess.run([SCRIPT, *args], cwd=self.root, env=self.env | env,
+                                capture_output=True, text=True, timeout=6)
+        self.assertEqual(result.returncode == 0, ok, (args, result))
+        return result.stdout
+
+    def executable(self, path, body):
+        path.write_text("#!/bin/bash\nset -eu\n" + body)
+        path.chmod(0o700)
+
+    def test_serve(self):
+        default = self.invoke("--model-dir", "my model/", "--dry-run")
+        self.assertEqual(shlex.split(default), [
+            "vllm", "serve", "my model/", "--dtype", "bfloat16", "--served-model-name",
+            "my model", "--host", "127.0.0.1", "--port", "8081",
+        ])
+        options = dict(MODEL_DIR="model", SERVED_MODEL_NAME="repair", HOST="localhost",
+                       PORT="65535", MAX_MODEL_LEN="4096", GPU_MEMORY_UTILIZATION="0.9",
+                       MAX_NUM_SEQS="8", PID_FILE=str(self.pid), LOG_FILE=str(self.log))
+        flags = [arg for k, v in options.items() for arg in ("--" + k.lower().replace("_", "-"), v)]
+        out = self.invoke("--dry-run", **options)
+        self.assertEqual(out, self.invoke("--dry-run", *flags))
+        self.assertEqual(shlex.split(out.split(" </dev/null")[0]), [
+            "setsid", "vllm", "serve", "model", "--dtype", "bfloat16", "--served-model-name",
+            "repair", "--host", "localhost", "--port", "65535", "--max-model-len=4096",
+            "--gpu-memory-utilization=0.9", "--max-num-seqs=8",
+        ])
+        self.assertIn(str(self.pid), out)
+        self.assertIn(">>" + str(self.log).replace(" ", "\\ "), out)
+        self.assertFalse(self.pid.exists() or self.log.exists())
+        self.executable(self.root / "vllm", 'echo "$1"')
+        self.assertEqual(self.invoke("--model-dir", "."), "serve\n")
+
+    def test_bad_serve(self):
+        self.invoke("--dry-run", ok=False)
+        self.invoke("--model-dir", "missing", ok=False)
+        for args in [("--port", p) for p in ("0", "65536", "1a", "-1", "")] + [
+            ("--unknown",), ("--host", "--dry-run"), ("--model-dir", "-x"),
+            ("--log-file",), ("--pid-file", "--host"), ("--timeout", "1"),
+            ("--max-num-seqs", "x"), ("--max-model-len", "0"),
+            ("--gpu-memory-utilization", "1.1"), ("--gpu-memory-utilization", "0"),
+        ]:
+            with self.subTest(args=args):
+                self.invoke("--dry-run", "--model-dir", ".", *args, ok=False)
+        for key in ("MODEL_DIR", "HOST", "SERVED_MODEL_NAME", "PID_FILE", "LOG_FILE", "MAX_NUM_SEQS"):
+            self.invoke("--dry-run", ok=False, **{"MODEL_DIR": ".", key: "--bad"})
+
+    def test_stop_dry_and_stale(self):
+        dead = subprocess.Popen(["true"], start_new_session=True)
+        dead.wait(timeout=2)
+        self.pid.write_text(str(dead.pid))
+        out = self.invoke("stop", "--dry-run", PID_FILE=str(self.pid))
+        self.assertIn(f"kill -TERM -- -{dead.pid}", out)
+        self.invoke("--model-dir", ".", "--pid-file", self.pid, ok=False)
+        self.assertEqual(self.pid.read_text(), str(dead.pid))
+        self.invoke("stop", "--pid-file", self.pid)
+        self.assertFalse(self.pid.exists())
+
+    def test_bad_pid(self):
+        self.invoke("stop", ok=False)
+        for path in (self.pid, self.root):
+            self.invoke("stop", "--pid-file", path, ok=False)
+        for value in ("", "0", "1", "-1", "abc", "2x", "2 3", "2\n3", "2\n\n",
+                      " 2", "2\x00", "9999999999999999999"):
+            with self.subTest(value=value):
+                self.pid.write_text(value)
+                self.invoke("stop", "--dry-run", "--pid-file", self.pid, ok=False)
+                self.assertEqual(self.pid.read_text(), value)
+        self.log.write_text("123\n")
+        self.pid.unlink()
+        self.pid.symlink_to(self.log)
+        self.invoke("stop", "--dry-run", "--pid-file", self.pid, ok=False)
+
+    def test_invalid_poll_options(self):
+        self.pid.write_text("123\n")
+        for mode, flag in (("stop", "--poll-interval"), ("wait-vram-zero", "--interval")):
+            for option in ("--timeout", flag):
+                for val in ("0", "-1", "0.00", "abc", "99999999999999999999", "--help"):
+                    self.invoke(mode, "--dry-run", option, val, PID_FILE=str(self.pid), ok=False)
+            self.invoke(mode, "--dry-run", "--bad", PID_FILE=str(self.pid), ok=False)
+        for val in ("-1", "abc", "0.5"):
+            self.invoke("wait-vram-zero", "--dry-run", "--max-mib", val, ok=False)
+
+    def test_group_shutdown(self):
+        # Adopt and reap the detached session even in containers without init.
+        libc = ctypes.CDLL(None)
+        original = ctypes.c_int()
+        self.assertEqual(libc.prctl(37, ctypes.byref(original), 0, 0, 0), 0)  # GET_CHILD_SUBREAPER
+        self.assertEqual(libc.prctl(36, 1, 0, 0, 0), 0)  # SET_CHILD_SUBREAPER
+        self.addCleanup(libc.prctl, 36, original.value, 0, 0, 0)
+        for ignore in (False, True):
+            with self.subTest(ignore=ignore):
+                self.check_group(ignore)
+
+    def check_group(self, ignore):
+        self.executable(self.root / "vllm", ("trap '' TERM\n" if ignore else "") +
+                        'sleep 30 &\necho "$$ $!"\nwait\n')
+        self.log.write_text("")
+        self.invoke("--model-dir", ".", "--pid-file", self.pid, "--log-file", self.log)
+        leader = int(self.pid.read_text())
+        try:
+            for _ in range(100):
+                if self.log.read_text().strip():
+                    break
+                time.sleep(0.01)
+            parent, child = map(int, self.log.read_text().split())
+            self.assertEqual(parent, leader)
+            self.assertEqual(os.getsid(parent), leader)
+            self.assertEqual(os.getpgid(child), leader)
+            self.invoke("stop", "--pid-file", self.pid, "--dry-run")
+            os.killpg(leader, 0)
+            statuses = {}
+            with subprocess.Popen([SCRIPT, "stop", "--pid-file", self.pid, "--timeout", "0.3",
+                                   "--poll-interval", "0.02"], env=self.env) as stop:
+                end = time.monotonic() + 5
+                while time.monotonic() < end and len(statuses) < 2:
+                    pid, status = os.waitpid(-leader, os.WNOHANG)
+                    if pid:
+                        statuses[pid] = os.waitstatus_to_exitcode(status)
+                    else:
+                        time.sleep(0.01)
+                self.assertEqual(stop.wait(timeout=5), 0)
+            expected = -signal.SIGKILL if ignore else -signal.SIGTERM
+            self.assertEqual(statuses, {parent: expected, child: expected})
+            self.assertFalse(self.pid.exists())
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(leader, 0)
+        finally:
+            try:
+                os.killpg(leader, signal.SIGKILL)
+                while True:
+                    os.waitpid(-leader, 0)
+            except (ChildProcessError, ProcessLookupError):
+                pass
+
+    def test_query_dry_run(self):
+        out = self.invoke("wait-vram-zero", "--dry-run", "--max-mib", "5",
+                          "--timeout", "2", "--interval", "0.1")
+        self.assertEqual(shlex.split(out.splitlines()[0]), [str(self.smi), *QUERY])
+        self.assertIn("timeout=2 interval=0.1 max-mib=5", out)
+
+    def test_query_transition(self):
+        for first, last, limit in [("9", "0", "0"), ("0\n20", " 2\n0", "2")]:
+            self.executable(self.smi, f"""
+[[ "$*" == "{' '.join(QUERY)}" ]]
+if [[ -e called ]]; then
+    echo '{last}'
+else
+    touch called
+    echo '{first}'
+fi
+""")
+            self.invoke("wait-vram-zero", "--timeout", "2", "--interval", "0.02", "--max-mib", limit)
+            (self.root / "called").unlink()
+
+    def test_bad_query(self):
+        args = ("wait-vram-zero", "--timeout", "0.2", "--interval", "1")
+        self.invoke(*args, ok=False)
+        for body in ("echo 1", "exit 0", "echo 0; exit 1", "echo -1", "echo N/A", "echo 0.1",
+                     "echo 99999999999999999999", "echo '0\nN/A'", "echo '0\n'", "exec sleep 20"):
+            with self.subTest(body=body):
+                self.executable(self.smi, body)
+                self.invoke(*args, ok=False)

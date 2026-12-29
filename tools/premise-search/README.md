@@ -59,6 +59,33 @@ go run ./premise-search \
   --format jsonl
 ```
 
+## Local HTTP server
+
+From `tools/`, load a v3 index once and serve concurrent queries. Restart to
+pick up a rebuilt index.
+
+```sh
+go run ./premise-search --index ../build/premise.idx --serve 127.0.0.1:8788
+
+# In another terminal
+curl http://127.0.0.1:8788/healthz
+curl -H 'Content-Type: application/json' -d '{"query":"Nat.Prime","top_k":5}' http://127.0.0.1:8788/query
+```
+
+Use a loopback IP or `localhost` (including `[::1]:0` or `127.0.0.1:0`
+for an assigned port). Stderr reports the bound address, index version,
+document count, and scan mode. For a Unix socket, use `--serve unix:/path/to.sock`
+with an unused path in a trusted private directory without symlinks.
+SIGINT and SIGTERM drain requests for up to five seconds and remove the socket.
+
+`GET /healthz` reports readiness and index metadata. `POST /query` accepts
+one UTF-8 JSON object up to 1 MiB with a nonblank `query` and optional `id`.
+Override server defaults with `toolchain`, positive `top_k`, `scan_mode`
+(`bmw` or `linear`), and nonnegative `token_budget` (zero disables packing).
+String arrays `exclude_problem_ids` and `exclude_sha256s` add to server exclusions.
+Responses use the CLI's single-query JSON format. Unknown fields, duplicate
+keys, and nulls return HTTP 400. Oversized bodies return HTTP 413.
+
 ## Packing premises under a token budget
 
 Add `--top-k 100 --token-budget 512` to pack up to 512 estimated tokens

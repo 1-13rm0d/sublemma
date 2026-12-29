@@ -75,6 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs.Var(&catalogs, "catalog", "repeatable path to schema_version:1 JSONL catalog")
 	templatesDir := fs.String("templates-dir", "", "optional templates/*.md directory (excludes README.md)")
 	buildIndexPath := fs.String("build-index", "", "write prebuilt binary index to path and exit (or query if --query/--queries set)")
+	serveAddr := fs.String("serve", "", "serve HTTP on loopback host:port or unix:path (requires --index)")
 	indexPath := fs.String("index", "", "load prebuilt binary index instead of parsing JSONL catalogs")
 	toolchain := fs.String("toolchain", defaultToolchain, "target Lean toolchain (canonical leanprover/lean4:<tag> or vX.Y.Z)")
 	queryStr := fs.String("query", "", "single Lean statement/keyword query")
@@ -117,6 +118,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	default:
 		return fmt.Errorf("unsupported --format %q (expected json, jsonl, or markdown)", *format)
 	}
+	set := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	serving := set["serve"]
+	if serving {
+		if *indexPath == "" {
+			return errors.New("--serve requires --index")
+		}
+		for _, name := range []string{"catalog", "templates-dir", "build-index", "query", "queries", "out"} {
+			if set[name] {
+				return fmt.Errorf("--serve cannot be combined with --%s", name)
+			}
+		}
+	}
 	if *indexPath != "" && (len(catalogs) > 0 || *templatesDir != "") {
 		return errors.New("--index cannot be combined with --catalog or --templates-dir")
 	}
@@ -126,7 +140,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if *queryStr != "" && *queriesPath != "" {
 		return errors.New("specify at most one of --query or --queries")
 	}
-	if *buildIndexPath == "" && *queryStr == "" && *queriesPath == "" {
+	if !serving && *buildIndexPath == "" && *queryStr == "" && *queriesPath == "" {
 		return errors.New("specify --query, --queries, or --build-index")
 	}
 
@@ -193,20 +207,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	baseExclProblems := parseCSVSet(*excludeProblemIDs)
 	baseExclSHAs := parseCSVSet(*excludeSHA256s)
 
+	defaults := SearchQuery{
+		ScanMode:                    *scanMode,
+		Query:                       *queryStr,
+		Toolchain:                   canonicalTC,
+		TopK:                        *topK,
+		TokenBudget:                 *tokenBudget,
+		SublemmaBoost:               *sublemmaBoost,
+		AllowCrossToolchainSublemma: *allowCrossSublemma,
+		ExcludeProblemIDs:           baseExclProblems,
+		ExcludeSHA256s:              baseExclSHAs,
+	}
+	if serving {
+		return serveIndex(*serveAddr, idx, defaults, stderr)
+	}
 	var outBuf bytes.Buffer
 	if *queryStr != "" {
 		t0 := time.Now()
-		hits, err := idx.Search(SearchQuery{
-			ScanMode:                    *scanMode,
-			Query:                       *queryStr,
-			Toolchain:                   canonicalTC,
-			TopK:                        *topK,
-			TokenBudget:                 *tokenBudget,
-			SublemmaBoost:               *sublemmaBoost,
-			AllowCrossToolchainSublemma: *allowCrossSublemma,
-			ExcludeProblemIDs:           baseExclProblems,
-			ExcludeSHA256s:              baseExclSHAs,
-		})
+		hits, err := idx.Search(defaults)
 		if err != nil {
 			return err
 		}
@@ -355,15 +373,25 @@ func mergeSets(base map[string]bool, extra []string) map[string]bool {
 
 func decodeBatchQuery(line []byte) (batchQueryInput, error) {
 	var bq batchQueryInput
+	if err := decodeQueryObject(line, &bq); err != nil {
+		return bq, err
+	}
+	if bq.TokenBudget != nil && *bq.TokenBudget < 0 {
+		return bq, errors.New("token_budget must be non-negative")
+	}
+	return bq, nil
+}
+
+func decodeQueryObject(line []byte, dstStruct any) error {
 	if !utf8.Valid(line) {
-		return bq, errors.New("invalid UTF-8")
+		return errors.New("invalid UTF-8")
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return bq, errors.New("expected JSON object")
+		return errors.New("expected JSON object")
 	}
 	fields := make(map[string]any, 7)
-	v := reflect.ValueOf(&bq).Elem()
+	v := reflect.ValueOf(dstStruct).Elem()
 	t := v.Type()
 	for i := 0; i < v.NumField(); i++ {
 		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
@@ -374,43 +402,40 @@ func decodeBatchQuery(line []byte) (batchQueryInput, error) {
 		rawKey, err := d.Token()
 		key, ok := rawKey.(string)
 		if err != nil || !ok {
-			return bq, errors.New("invalid JSON key")
+			return errors.New("invalid JSON key")
 		}
 		if seen[key] {
-			return bq, fmt.Errorf("duplicate key %q", key)
+			return fmt.Errorf("duplicate key %q", key)
 		}
 		dst, known := fields[key]
 		if !known {
-			return bq, fmt.Errorf("unknown field %q", key)
+			return fmt.Errorf("unknown field %q", key)
 		}
 		seen[key] = true
 		var rawVal json.RawMessage
 		if err := d.Decode(&rawVal); err != nil {
-			return bq, fmt.Errorf("decode %q: %w", key, err)
+			return fmt.Errorf("decode %q: %w", key, err)
 		}
 		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
-			return bq, fmt.Errorf("null value for field %q", key)
+			return fmt.Errorf("null value for field %q", key)
 		}
 		if ss, isStrSlice := dst.(*[]string); isStrSlice {
 			if err := decodeNonNullStringSlice(rawVal, ss); err != nil {
-				return bq, fmt.Errorf("unmarshal %q: %w", key, err)
+				return fmt.Errorf("unmarshal %q: %w", key, err)
 			}
 			continue
 		}
 		if err := json.Unmarshal(rawVal, dst); err != nil {
-			return bq, fmt.Errorf("unmarshal %q: %w", key, err)
+			return fmt.Errorf("unmarshal %q: %w", key, err)
 		}
 	}
 	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
-		return bq, errors.New("unterminated JSON object")
+		return errors.New("unterminated JSON object")
 	}
 	if _, err := d.Token(); err != io.EOF {
-		return bq, errors.New("trailing data after JSON object")
+		return errors.New("trailing data after JSON object")
 	}
-	if bq.TokenBudget != nil && *bq.TokenBudget < 0 {
-		return bq, errors.New("token_budget must be non-negative")
-	}
-	return bq, nil
+	return nil
 }
 
 func escapeMDCell(s string) string {

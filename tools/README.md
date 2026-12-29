@@ -43,6 +43,7 @@
 | [res-dag-check](res-dag-check/) | Go | Ordinary-resolution proof DAG verifier and `PHP(4,3)` box-abstraction replay checker. |
 | [residue-cert](residue-cert/) | Go | Offline modular covering-system, obstruction/search, power-lift, and multiplicative-order certifier with Mathlib Lean 4 emission. |
 | [rup-hints](rup-hints/) | Go | Reconstruct and verify deterministic unit-propagation (RUP) hint indices and emit a Lean 4 replay certificate. |
+| [semiring-cert](semiring-cert/) | Go | Normalize and verify sparse commutative semiring and Boolean ring traces, compare expressions and compute Boolean ANF. |
 | [sos-cert](sos-cert/) | Go | Exact rational higher-degree real (`real_sos`) and symmetry-reduced Boolean (`boolean_sos`) sum-of-squares certifier over `Q[x_1,...,x_n]` with Mathlib Lean 4 emission. |
 | [spoof-opn-check](spoof-opn-check/) | Go | Verify and search for spoof odd perfect factorizations using exact integer arithmetic. |
 | [sturm-cert](sturm-cert/) | Go | Isolate distinct real roots and certify strict interval positivity using exact Sturm sequences. |

@@ -453,6 +453,17 @@
       "invoke_template": "go run ./rup-hints -spec {spec} -lean-out {lean} -status-json {status}"
     },
     {
+      "name": "semiring-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "proof_complexity",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["semiring", "boolean", "anf", "normal forms"],
+      "lean_constants": [],
+      "invoke_template": "go run ./semiring-cert verify -in {spec}"
+    },
+    {
       "name": "sos-cert",
       "lang": "go",
       "role": "certifier",

@@ -568,6 +568,7 @@ def build_parser():
     ap.add_argument("--slice-a-n", type=int, default=60)
     ap.add_argument("--slice-b-n", type=int, default=100)
     ap.add_argument("--skip-slice-a", action="store_true")
+    ap.add_argument("--skip-slice-b", action="store_true")
     ap.add_argument("--workers", type=int, default=8, help="Concurrent ladder tasks (default 8 for vLLM)")
     ap.add_argument("--gpu-watts", type=float, default=72.0)
     ap.add_argument("--cpu-watts", type=float, default=35.0)
@@ -584,21 +585,27 @@ def build_parser():
 def main():
     ap = build_parser()
     args = ap.parse_args()
+    if args.skip_slice_a and args.skip_slice_b:
+        ap.error("cannot skip both slices with --skip-slice-a and --skip-slice-b")
     try:
         derive_task_timeout_seconds(args)
     except ValueError as exc:
         ap.error(str(exc))
 
-    with open(args.manifest_v2, encoding="utf-8") as f:
-        m2 = json.load(f)
-    slice_b_items, canary_ids = select_slice_b(m2, args.slice_b_n)
+    if not args.skip_slice_b:
+        with open(args.manifest_v2, encoding="utf-8") as f:
+            m2 = json.load(f)
+        slice_b_items, canary_ids = select_slice_b(m2, args.slice_b_n)
 
     if args.skip_slice_a:
         res_a = None
     else:
         slice_a_items = select_slice_a(args.test_jsonl, args.slice_a_n)
         res_a = run_slice("slice_a_repair_60", slice_a_items, args, os.path.join(args.out_dir, "slice_a"), True, None)
-    res_b = run_slice("slice_b_bench_v2_100", slice_b_items, args, os.path.join(args.out_dir, "slice_b"), False, args.manifest_v2, canary_ids)
+    res_b = None
+    if not args.skip_slice_b:
+        res_b = run_slice("slice_b_bench_v2_100", slice_b_items, args,
+                          os.path.join(args.out_dir, "slice_b"), False, args.manifest_v2, canary_ids)
 
     combined = {"model": args.model_name, "slice_a": res_a, "slice_b": res_b}
     with open(os.path.join(args.out_dir, "combined_summary.json"), "w", encoding="utf-8") as f:
@@ -607,8 +614,8 @@ def main():
     print(json.dumps({
         "model": args.model_name,
         "slice_a_all": res_a["all"] if res_a else None,
-        "slice_b_all": res_b["all"],
-        "slice_b_canary": res_b.get("canary_24"),
+        "slice_b_all": res_b["all"] if res_b is not None else None,
+        "slice_b_canary": res_b.get("canary_24") if res_b is not None else None,
     }, indent=2), flush=True)
 
 

@@ -64,8 +64,15 @@ gcloud compute ssh "${gpu[@]}" -- -L 8081:127.0.0.1:8081
 ## On the GPU VM
 
 Wait for driver installation. Bootstrap installs `python3.12-dev` for
-Triton JIT compilation. Training uses the image's Python 3.12 PyTorch
+Triton JIT compilation and `g++` for vLLM's FlashInfer JIT compilation.
+Training uses the image's Python 3.12 PyTorch
 installation. Serving has its own environment to protect the training pins.
+
+For a 1.5B model at L=2048 on a 22 GiB L4, use the training defaults
+`--batch-size 1 --grad-accum 16` and
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. Batch size 2 ran out
+of memory at step 0. Both 1 × 16 and the previous 2 × 8 give an effective
+batch size of 16. The trainer preserves any explicit allocator setting.
 
 ```bash
 nvidia-smi
@@ -123,9 +130,14 @@ python3 scripts/gpu/rescore_eval.py --model-name repair --out-dir "build/eval-${
   --tier1-temp-schedule 0.0,0.6,0.85,1.0 --t0-budget 30s
 ```
 
+Keep the verified default `--tier1-max-tokens 512` for the most certified
+proofs per Wh in the #139 comparison. Raising the limit to 2048 reduced
+certified proofs per Wh by 63.2% and yielded no additional certified proofs.
+
 Use a fresh output directory for each run. Slice A samples 60 repairs from
 `build/sft-v2-proof-body/test.jsonl`. Slice B selects 100 tasks including
-the 24 canaries from `build/proof-bench-v2/manifest.json`. Inspect
+the 24 canaries from `build/proof-bench-v2/manifest.json`. Use
+`--skip-slice-a` or `--skip-slice-b` to omit one slice and its input. Inspect
 `combined_summary.json`, per-slice attempts and raw `proof-bench score`
 results. Check harness errors and missing oleans before comparing scores.
 

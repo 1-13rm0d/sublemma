@@ -30,10 +30,6 @@ func (c *captureRunner) Run(_ context.Context, t toolindex.ToolEntry, query stri
 func certServerForDecl(t *testing.T, wantDecl string, checkCode func(code string) error) remote {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/check" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
 		if r.Method != http.MethodPost || r.URL.Path != "/certify" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -581,18 +577,16 @@ func TestUnboundQueryWithStatementStillBlocked(t *testing.T) {
 	}
 }
 
-func TestMissingAdapterBinaryFallsThroughToLeanProbe(t *testing.T) {
+func TestMissingAdapterBinarySkipsRemoteProbes(t *testing.T) {
 	idx, err := toolindex.Load("../index.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stmt := "theorem small_ex : ∃ n : Nat, 1 ≤ n ∧ n ≤ 5 ∧ n = 3 := by sorry"
-	v := certServerForDecl(t, "small_ex", nil)
+	v := certServerForDecl(t, "small_ex", func(string) error { return fmt.Errorf("unexpected certification") })
 	p := pipeline{index: idx, minScore: 3, runner: &captureRunner{err: exec.ErrNotFound}, verifier: v}
 	r := p.run(t.Context(), &stmt, "", "")
-	if r.Verdict != "proved_t0" || r.Hash == "" {
-		t.Fatalf("expected lean_probe fallback to resolve proved_t0, got %+v", r)
-	}
+	unresolved(t, r)
 	sawUnresolved := false
 	for _, st := range r.Stages {
 		if st.Name == "certifier_dispatch" && st.Status == "unresolved" {
@@ -600,6 +594,6 @@ func TestMissingAdapterBinaryFallsThroughToLeanProbe(t *testing.T) {
 		}
 	}
 	if !sawUnresolved {
-		t.Fatalf("expected certifier_dispatch unresolved stage before lean_probe, got %+v", r.Stages)
+		t.Fatalf("expected certifier_dispatch unresolved stage, got %+v", r.Stages)
 	}
 }

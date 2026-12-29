@@ -20,9 +20,6 @@ type ToolRunner interface {
 type Verifier interface {
 	Verify(context.Context, string, string) ([]string, error)
 }
-type ProbeChecker interface {
-	CheckProbe(context.Context, string, string) (bool, error)
-}
 type stage struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -384,8 +381,10 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 			r.record("lean_probe", "skipped", r.Reason)
 			return
 		}
-		checker, hasChecker := p.verifier.(ProbeChecker)
-		checkUnavailable := false
+		// Trying tactics is proof search. Remote verification only certifies emitted artifacts.
+		if _, ok := p.verifier.(remote); ok {
+			return
+		}
 		for _, tactic := range []string{"omega", "decide", "bv_decide", "grind"} {
 			if ctx.Err() != nil {
 				r.Reason = ctx.Err().Error()
@@ -393,38 +392,6 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 			}
 			r.record("lean_probe", "attempt", tactic)
 			candidate := src[:a.hole] + tactic + src[a.hole+5:]
-			if hasChecker && !checkUnavailable {
-				if _, err := auditTarget(candidate, true, a.decl); err != nil {
-					r.Reason = "verification failed: " + err.Error()
-					r.record("kernel_verify", "failed", r.Reason)
-					continue
-				}
-				passed, err := checker.CheckProbe(ctx, candidate, a.decl)
-				if ctx.Err() != nil {
-					r.Reason = ctx.Err().Error()
-					return
-				}
-				if err == nil {
-					if !passed {
-						r.Reason = "probe check rejected " + tactic
-						r.record("lean_probe", "rejected", tactic)
-						continue
-					}
-					r.verifyTarget(ctx, p.verifier, candidate, a.decl, false)
-					if r.Hash != "" {
-						return
-					}
-					continue
-				}
-				if errors.Is(err, errProbeCheckUnavailable) {
-					checkUnavailable = true
-					r.record("lean_probe", "fallback", "check unavailable; using certify")
-				} else {
-					r.Reason = "probe check failed: " + err.Error()
-					r.record("lean_probe", "failed", r.Reason)
-					continue
-				}
-			}
 			r.verifyTarget(ctx, p.verifier, candidate, a.decl, false)
 			if r.Hash != "" {
 				return

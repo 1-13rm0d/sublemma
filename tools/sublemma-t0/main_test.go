@@ -3,21 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
-
-func TestCLIProbe(t *testing.T) {
-	u := server(t, 200, `{"ok":true,"axioms":[]}`)
-	var b bytes.Buffer
-	err := run([]string{"--index", "../index.json", "--statement", "-", "--lean-url", string(u) + "/"}, strings.NewReader(goal+" -- sorry"), &b)
-	var r result
-	if err != nil || json.Unmarshal(b.Bytes(), &r) != nil || r.Version != 1 || r.Verdict != "proved_t0" || r.Matched == nil || r.Hash == "" || strings.Contains(b.String(), "verified_axioms") {
-		t.Fatal(err, b.String())
-	}
-}
 
 func TestCLIValidation(t *testing.T) {
 	for _, args := range [][]string{
@@ -144,5 +138,29 @@ exit 1
 		if err != nil || json.Unmarshal(b.Bytes(), &r) != nil || r.Verdict != tc.want {
 			t.Fatal(err, b.String())
 		}
+	}
+}
+
+func TestCLIUnmatchedRemote(t *testing.T) {
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer s.Close()
+	var b bytes.Buffer
+	start := time.Now()
+	err := run([]string{"--index", "../index.json", "--statement", "-", "--lean-url", s.URL + "/"}, strings.NewReader(goal+" -- sorry"), &b)
+	elapsed := time.Since(start)
+	var r result
+	if err != nil || json.Unmarshal(b.Bytes(), &r) != nil {
+		t.Fatal(err, b.String())
+	}
+	unresolved(t, r)
+	if r.Version != 1 || len(r.Matched) != 0 || len(r.Stages) == 0 || r.Stages[0].Name != "statement_audit" || r.Stages[0].Status != "passed" {
+		t.Fatal(r)
+	}
+	if requests.Load() != 0 || r.Wall >= 50 || elapsed >= 500*time.Millisecond {
+		t.Fatalf("requests=%d wall_ms=%d elapsed=%v result=%+v", requests.Load(), r.Wall, elapsed, r)
 	}
 }

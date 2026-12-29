@@ -8,6 +8,7 @@ import (
 )
 
 func TestBigOpsFastPathsEquivalence(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewSource(1337))
 	samples := []*big.Int{
 		big.NewInt(0),
@@ -140,6 +141,7 @@ func TestBigOpsFastPathsEquivalence(t *testing.T) {
 }
 
 func TestModIntoBufferReuse(t *testing.T) {
+	t.Parallel()
 	buf := make([]big.Word, 16)
 	buf[0] = 1
 	basePtr := &buf[0]

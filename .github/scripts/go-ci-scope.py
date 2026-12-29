@@ -23,12 +23,10 @@ MAX_SHARD_COUNT = 64
 DEFAULT_PACKAGE_WEIGHT_S = 3
 # Local race timings adjusted for CI Lean kernel invocation counts.
 HEAVY_PACKAGE_WEIGHTS_S = {
-    "./abundance-tree-cert": 64,
-    "./bohr-layercake-cert": 63,
-    "./arith-witness": 62,
+    "./abundance-tree-cert": 122,  # 38 Lean kernel calls in CI
     "./prime-bound-cert": 51,
-    "./certkern": 31,
-    "./consolidate-scan": 19,
+    "./bohr-layercake-cert": 27,
+    "./arith-witness": 23,
     "./ldlt-sos-cert": 17,
     "./rect-cover-screen": 16,
     "./premise-search": 16,
@@ -38,10 +36,12 @@ HEAVY_PACKAGE_WEIGHTS_S = {
     "./orbit-cert": 14,
     "./circuit-resynth": 12,
     "./fourier-cert": 12,
+    "./certkern": 10,
     "./interval-horner-cert": 10,
     "./gf2-rabin-cert": 10,
     "./farkas-cert": 10,
     "./pell-cert": 9,
+    "./consolidate-scan": 9,
     "./ncsos-cert": 8,
     "./catalog-export": 8,
     "./alpha-dag": 6,

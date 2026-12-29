@@ -30,8 +30,25 @@ type attempt struct {
 	CertEnergy float64  `json:"certify_energy_wh,omitempty"`
 	Hash       string   `json:"candidate_sha256,omitempty"`
 	Model      string   `json:"model,omitempty"`
-	Error      string   `json:"error_class,omitempty"`
-	Time       string   `json:"timestamp,omitempty"`
+
+	Error        string `json:"error_class,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
+	Time         string `json:"timestamp,omitempty"`
+}
+
+const missingOlean = "infra_env_missing_olean"
+
+func isMissingOleanMessage(s string) bool {
+	if s == missingOlean {
+		return true
+	}
+	s = strings.ToLower(s)
+	return strings.Contains(s, "unknown module prefix") ||
+		strings.Contains(s, "object file") && strings.Contains(s, ".olean") && strings.Contains(s, "does not exist")
+}
+
+func (a attempt) missingOlean() bool {
+	return isMissingOleanMessage(a.Error) || isMissingOleanMessage(a.ErrorMessage)
 }
 
 func (a attempt) standard() bool {
@@ -54,7 +71,7 @@ func (a attempt) validate() error {
 		a.Hash != "" && !hexHash.MatchString(a.Hash) {
 		return errors.New("invalid attempt fields")
 	}
-	if a.Check && !a.Apply || a.Cert && (!a.Check || !a.Clean || !a.standard()) {
+	if a.Check && (!a.Apply || a.missingOlean()) || a.Cert && (!a.Check || !a.Clean || !a.standard()) {
 		return errors.New("inconsistent verdict")
 	}
 	return nil
@@ -86,6 +103,10 @@ func parseAttempt(b []byte) (attempt, error) {
 }
 
 type report struct {
+	InfraMissingOlean         int `json:"infra_env_missing_olean"`
+	InfraMissingOleanAttempts int `json:"infra_env_missing_olean_attempts"`
+	ValidEvaluatedTasks       int `json:"valid_evaluated_tasks"`
+
 	Tasks      int      `json:"tasks_total"`
 	Certified  int      `json:"certified_tasks"`
 	Attempts   int      `json:"attempts"`
@@ -114,9 +135,9 @@ func summarize(rows []attempt, tasks []task) (report, error) {
 		known[t.ID] = true
 	}
 	seen := map[key]bool{}
-	hashes := map[[2]string]bool{}
+	missing := map[string]bool{}
 	solved := map[string]int{}
-	var base, cert, hashed float64
+	var allBase, allCert float64
 	for _, a := range rows {
 		if err := a.validate(); err != nil {
 			return r, err
@@ -127,11 +148,34 @@ func summarize(rows []attempt, tasks []task) (report, error) {
 		}
 		seen[k] = true
 		known[a.ID] = true
-		if a.Shot == 1 && a.Apply {
-			r.Apply++
+		allBase += a.GPU + a.CPU
+		allCert += a.CertEnergy
+		if a.missingOlean() {
+			missing[a.ID] = true
+			r.InfraMissingOleanAttempts++
 		}
 		if a.Cert && (solved[a.ID] == 0 || a.Shot < solved[a.ID]) {
 			solved[a.ID] = a.Shot
+		}
+	}
+	if !valid(allBase + allCert) {
+		return r, errors.New("energy overflow")
+	}
+	for id := range solved {
+		delete(missing, id)
+	}
+	r.InfraMissingOlean = len(missing)
+	r.ValidEvaluatedTasks = len(known) - len(missing)
+
+	// A later certification keeps the whole task in the evaluation.
+	hashes := map[[2]string]bool{}
+	var base, cert, hashed float64
+	for _, a := range rows {
+		if missing[a.ID] {
+			continue
+		}
+		if a.Shot == 1 && a.Apply {
+			r.Apply++
 		}
 		if !a.standard() {
 			r.Axioms++
@@ -156,7 +200,10 @@ func summarize(rows []attempt, tasks []task) (report, error) {
 	if r.Tasks == 0 || len(rows) == 0 {
 		return r, errors.New("empty attempts")
 	}
-	n, c := float64(r.Tasks), float64(r.Certified)
+	if r.ValidEvaluatedTasks == 0 {
+		return r, nil
+	}
+	n, c := float64(r.ValidEvaluatedTasks), float64(r.Certified)
 	for _, shot := range solved {
 		if shot == 1 {
 			r.Pass1++

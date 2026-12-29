@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,9 +31,99 @@ type task struct {
 }
 
 type manifest struct {
-	Tasks  []task   `json:"tasks"`
-	Canary []string `json:"canary,omitempty"`
-	Pin    string   `json:"sha256,omitempty"`
+	Tasks        []task        `json:"tasks"`
+	Canary       []string      `json:"canary,omitempty"`
+	SealMetadata *sealMetadata `json:"seal_metadata,omitempty"`
+	Pin          string        `json:"sha256,omitempty"`
+}
+
+type prefixCount struct {
+	Prefix string `json:"prefix"`
+	Count  int    `json:"count"`
+}
+
+type sealMetadata struct {
+	Allow    []string      `json:"allow_import_prefixes"`
+	Excluded int           `json:"excluded_disallowed_import"`
+	Top      []prefixCount `json:"top_excluded_prefixes"`
+}
+
+func (s *sealMetadata) addPrefixes(value string) error {
+	if value == "" {
+		return nil
+	}
+	for _, p := range strings.Split(value, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return errors.New("empty import prefix")
+		}
+		if !slices.Contains(s.Allow, p) {
+			s.Allow = append(s.Allow, p)
+		}
+	}
+	return nil
+}
+
+func (s sealMetadata) disallowed(statement string) map[string]bool {
+	roots := map[string]bool{}
+imports:
+	for _, m := range imported.FindAllStringSubmatch(importCode(strip(statement)), -1) {
+		for _, p := range s.Allow {
+			if m[1] == p || strings.HasPrefix(m[1], p+".") {
+				continue imports
+			}
+		}
+		root, _, _ := strings.Cut(m[1], ".")
+		roots[root] = true
+	}
+	return roots
+}
+
+func beforePrefix(a, b prefixCount) bool {
+	if a.Count != b.Count {
+		return a.Count > b.Count
+	}
+	return a.Prefix < b.Prefix
+}
+
+func (s *sealMetadata) filter(ts []task) []task {
+	counts := map[string]int{}
+	kept := ts[:0]
+	for _, t := range ts {
+		roots := s.disallowed(t.Statement)
+		if len(roots) == 0 {
+			kept = append(kept, t)
+			continue
+		}
+		s.Excluded++
+		for root := range roots {
+			counts[root]++
+		}
+	}
+	s.Top = make([]prefixCount, 0, len(counts))
+	for p, n := range counts {
+		s.Top = append(s.Top, prefixCount{p, n})
+	}
+	sort.Slice(s.Top, func(i, j int) bool { return beforePrefix(s.Top[i], s.Top[j]) })
+	return kept
+}
+
+func (s sealMetadata) valid() bool {
+	var canonical sealMetadata
+	if len(s.Allow) == 0 || canonical.addPrefixes(strings.Join(s.Allow, ",")) != nil || !slices.Equal(s.Allow, canonical.Allow) ||
+		s.Excluded < 0 || s.Top == nil || (s.Excluded == 0) != (len(s.Top) == 0) {
+		return false
+	}
+	seen := map[string]bool{}
+	remaining := s.Excluded
+	for i, p := range s.Top {
+		if first(p.Prefix) == "" || seen[p.Prefix] || p.Count <= 0 || p.Count > s.Excluded || i > 0 && !beforePrefix(s.Top[i-1], p) {
+			return false
+		}
+		seen[p.Prefix] = true
+		remaining -= min(remaining, p.Count)
+	}
+	return remaining == 0
 }
 
 func (m manifest) hash() string { m.Pin = ""; b, _ := json.Marshal(m); return digest(string(b)) }
@@ -86,12 +177,24 @@ var (
 	hexHash     = regexp.MustCompile("^[0-9a-f]{64}$")
 	declaration = regexp.MustCompile(`\b(?:theorem|lemma)\s+([^\s(:{]+)`)
 	namespace   = regexp.MustCompile(`(?m)^\s*namespace\s+(\S+)`)
-	imported    = regexp.MustCompile(`(?m)^\s*import\s+(\S+)`)
+	imported    = regexp.MustCompile(`(?m)^\s*(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?((?:«[^»]*»|[^\s«])+)`)
 	variant     = regexp.MustCompile(`[_-](?:v|part|variant)?[0-9]+$`)
 )
 
+// strip preserves literals for statement hashes. Mask them only for imports.
+func importCode(code string) string {
+	tokens := leanlex.Lex(code)
+	for i, t := range tokens {
+		switch t.Kind {
+		case leanlex.TokenString, leanlex.TokenRawString, leanlex.TokenInterpString:
+			tokens[i].Kind = leanlex.TokenBlockComment
+		}
+	}
+	return leanlex.BlankCommentsFromTokens(code, tokens)
+}
+
 func projectImport(code string) string {
-	for _, m := range imported.FindAllStringSubmatch(code, -1) {
+	for _, m := range imported.FindAllStringSubmatch(importCode(code), -1) {
 		root, _, _ := strings.Cut(m[1], ".")
 		switch root {
 		case "Mathlib", "Init", "Std", "Batteries", "Lean":
@@ -195,7 +298,13 @@ func pinned(b []byte) (manifest, error) {
 		return m, errors.New("manifest empty or SHA-256 mismatch")
 	}
 	ids := map[string]bool{}
+	if m.SealMetadata != nil && !m.SealMetadata.valid() {
+		return m, errors.New("invalid seal metadata")
+	}
 	for _, t := range m.Tasks {
+		if m.SealMetadata != nil && len(m.SealMetadata.disallowed(t.Statement)) > 0 {
+			return m, errors.New("disallowed manifest import")
+		}
 		if first(t.ID) == "" || first(t.Prefix) == "" || first(t.Family) == "" || !hexHash.MatchString(t.Hash) || ids[t.ID] {
 			return m, errors.New("invalid manifest task")
 		}
@@ -347,7 +456,9 @@ func audit(f *flag.FlagSet, args []string) error {
 	var path, out, block string
 	var small, machine bool
 	var n, k int
+	var metadata sealMetadata
 	if sealing {
+		f.Func("allow-import-prefixes", "comma-separated allowed Lean module prefixes", metadata.addPrefixes)
 		in = paths(f, "candidates")
 		f.StringVar(&out, "out-manifest", "", "sealed JSON")
 		f.StringVar(&block, "out-blocklist", "", "hash-only JSON")
@@ -378,6 +489,11 @@ func audit(f *flag.FlagSet, args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if len(metadata.Allow) > 0 {
+		ts = metadata.filter(ts)
+		top, _ := json.Marshal(metadata.Top)
+		fmt.Fprintf(os.Stderr, "excluded_disallowed_import=%d top_excluded_prefixes=%s\n", metadata.Excluded, top)
 	}
 	negatives, err := collect(*ex)
 	if err != nil {
@@ -440,6 +556,9 @@ func audit(f *flag.FlagSet, args []string) error {
 		}
 	}
 	m := manifest{Tasks: ts[:n], Canary: sample(ts[:n], k)}
+	if len(metadata.Allow) > 0 {
+		m.SealMetadata = &metadata
+	}
 	m.Pin = m.hash()
 	if block != "" {
 		a, err := outputName(out)

@@ -63,7 +63,19 @@ comparison. A target can contribute to both counts on the same axis.
   The first `intra_target_overlap` entries identify the previous matching
   target as `other`. The remaining entries identify the last matching exclusion.
 
-`seal` still exits 1 for any collision inside the pool or with exclusions
+`seal -allow-import-prefixes Mathlib,Init,Std,Batteries,Sublemma` filters
+candidates before collision checks and selection. Each statement import must
+match a listed module or its dot-qualified descendant. Import modifiers are
+recognized and comments and strings ignored. Prefixes are trimmed and
+deduplicated. Blank list entries fail. An omitted or empty flag preserves
+unfiltered sealing and omits `seal_metadata`.
+
+Filtered manifests pin `seal_metadata` with `allow_import_prefixes`,
+`excluded_disallowed_import` (candidate count) and `top_excluded_prefixes`.
+Each disallowed root counts once per excluded candidate. Counts appear in
+descending order with ties by root name, also summarized on stderr.
+
+`seal` exits 1 for any collision inside the retained pool or with exclusions
 before selection. Sealing takes the first `-size` tasks in ID order
 (default 350, range 300–400), then selects `-canary-size` IDs (default 24)
 round-robin across sorted strata (`stratum`, then `tier`, then `default`).
@@ -102,7 +114,11 @@ worker, POST `lean_code`, `target_decl` and any specified `toolchain` and
 `forbidden_constants` to `/check`, then `/certify` after a clean check.
 Both return boolean `ok`. Certification requires an `axioms` array.
 An HTTP 422 from `/certify` with `ok: false` and a string array of `axioms`
-records `certify_ok: false` and `error_class: "certify"` and continues the run.
+records `certify_ok: false` and normally `error_class: "certify"` and continues the run.
+For either failed phase, missing `.olean` object files or unknown module
+prefixes in worker errors, stderr or diagnostics set `error_class` to
+`infra_env_missing_olean`. Both check and certification are recorded false,
+even when the environment failure occurs during certification.
 Other non-200 responses and malformed verdicts stop the run.
 The runner checks `constants_used` against each forbidden name. An exact match
 or a dot-qualified descendant counts as a leak, as does an explicit
@@ -119,13 +135,22 @@ integer `shot_idx` starting at 1, booleans `apply_ok`, `check_ok`, `certify_ok`,
 integers `wall_ms`, `prompt_tokens`, `completion_tokens` and finite nonnegative
 numbers `gpu_energy_wh`, `cpu_energy_wh`, `api_cost_usd`. Optional fields are
 nonnegative finite `certify_energy_wh` (default 0), lowercase hex
-`candidate_sha256`, and strings `model`, `error_class`, `timestamp`.
+`candidate_sha256`, and strings `model`, `error_class`, `error_message`, `timestamp`.
 Unknown fields, nulls, duplicate task/shot pairs and inconsistent verdicts
 fail validation. Check requires apply. Certification requires check, clean
 constants and only `propext`, `Classical.choice`, `Quot.sound`.
 
-Rates use distinct attempted tasks, or **all** tasks with `score -manifest`
+`tasks_total` counts distinct attempted tasks, or **all** tasks with `score -manifest`
 (unknown IDs fail). Omit the full manifest for a canary-only denominator.
+The scorer accepts the environment class or raw Lean diagnostics in
+`error_class` or `error_message`. `infra_env_missing_olean_attempts` counts
+matching rows. `infra_env_missing_olean` counts tasks with such a row and
+no certification. Subtracting these tasks gives `valid_evaluated_tasks`,
+the denominator for apply and pass rates. Only attempts from those valid
+tasks contribute to leaks, duplicate rate and energy. A certified task
+retains all its attempts. With no valid tasks, rates and total Wh are zero
+and energy ratios are null.
+
 Apply@1 uses shot 1. Pass@1, pass@4 and pass@any use certification by
 that shot limit. Leak counts are per attempt. Duplicate rate counts repeated
 candidate hashes within each task divided by all hashed attempts.
@@ -136,8 +161,8 @@ Network latency is included. Missing token usage and unpriced API cost record
 zero. A missing or blank toolchain is recorded as `unspecified` and omitted
 from worker requests.
 
-For each phase, sum Wh over attempts, multiply by 3600 and divide by task
-count to get mean joules per task. With p = certified tasks / total tasks,
+For each phase, sum Wh over included attempts, multiply by 3600 and divide
+by `valid_evaluated_tasks` to get mean joules per task. With p = pass@any,
 
 ```text
 Wh/proof = [(E_GPU + E_check)/p + E_certify]/3600

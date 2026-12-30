@@ -89,6 +89,16 @@ class GrammarTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tg.build_tactic_grammar(["x"], "regex")
 
+    def test_numeric_projections(self):
+        with self.assertRaises(ValueError):
+            tg.validate_identifier("a.1")
+        for fmt, sep, digit in (("lark", ": ", "/[0-9]/"), ("gbnf", " ::= ", "[0-9]")):
+            grammar = tg.build_tactic_grammar(["a"], fmt, False)
+            rules = dict(line.split(sep, 1) for line in grammar.splitlines())
+            self.assertIn("ident projection*", rules["word"])
+            self.assertEqual(rules["projection"], '"." ' + digit + "+")
+            self.assertEqual(rules["ident"], '"a"')
+
     def test_grammar(self):
         names = ["α'", "exact?", "exact", "α'"]
         for fmt, root in (("lark", "start: "), ("gbnf", "root ::= ")):
@@ -129,6 +139,18 @@ class PreflightTests(unittest.TestCase):
                 result = self.check(text)
                 self.assertTrue(result.ok, result)
                 self.assertEqual(result.to_dict()["tactic_block"], "exact h")
+
+    def test_forbidden_prefix_survives(self):
+        for suffix in ("/- ```lean\nexact True.intro\n``` -/",
+                       "/- /- ```lean\nexact h\n``` -/ -/",
+                       "-- ```lean\nexact h\n```", '"```lean\nexact h\n```"',
+                       "\nhaveI : True := by trivial", "\nletI : True := by trivial"):
+            with self.subTest(suffix=suffix):
+                result = self.check("sorry" + suffix if suffix.startswith("\n") else "exact sorry " + suffix)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.forbidden, ("sorry",))
+        result = self.check('<think>ignored</think>\n```lean\nexact "```" /- ``` -/\nsorry\n```')
+        self.assertEqual(result.forbidden, ("sorry",))
 
     def test_locals(self):
         for text, names in (

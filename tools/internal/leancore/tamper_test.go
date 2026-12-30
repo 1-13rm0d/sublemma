@@ -238,6 +238,16 @@ func TestAssertTamperRejectedUsesCheckOnPath(t *testing.T) {
 			t.Fatalf("outcome %s fatals=%q; want inconclusive fatal", rec.outcome(), rec.fatals)
 		}
 	})
+	t.Run("exit 1 with ordinary stdout is inconclusive", func(t *testing.T) {
+		writeLeanStub(t, `#!/bin/sh
+case "$2" in *mutant.lean) echo sorryAx; exit 1;; esac
+`)
+		rec := &recordingTB{}
+		AssertTamperRejected(rec, tamperValid, "= 4", "= 5")
+		if rec.outcome() != "fatal" || !strings.Contains(rec.fatals[0], "inconclusive") {
+			t.Fatalf("unexpected outcome: %v", rec.fatals)
+		}
+	})
 	t.Run("silent exit 1 without diagnostics is inconclusive", func(t *testing.T) {
 		silentExitOne := "#!/bin/sh\n" +
 			"[ \"$1\" = \"-DwarningAsError=true\" ] || exit 2\n" +
@@ -536,4 +546,61 @@ func TestTamperGroupLazySubtestsAndDeadlineCharging(t *testing.T) {
 			t.Fatalf("expected [120s, 120s] remaining without double-charging, got %v", mutantBudgets)
 		}
 	})
+}
+
+func TestCheckSoundness(t *testing.T) {
+	const forged = "set_option warningAsError false\ntheorem forged : False := by sorry\n"
+	const native = `def yes : Bool := true
+@[implemented_by yes] def no : Bool := false
+theorem cert : no = true := by native_decide
+theorem fake : False := Bool.false_ne_true cert
+#print axioms fake
+`
+	for _, mode := range []string{"stub", "real"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "stub" {
+				if runtime.GOOS == "windows" {
+					t.Skip("POSIX shell stub")
+				}
+				t.Setenv(LeanBinEnvVar, "")
+				writeLeanStub(t, `#!/bin/sh
+while IFS= read -r line; do
+ case "$line" in
+ *forged*) echo 'x.lean:2:0: warning: declaration uses `+"`sorry`"+`';;
+ *'#print axioms fake'*) echo "'fake' depends on axioms: [cert._native.native_decide.ax_1_1]";;
+ *sorryAx*) echo '"sorryAx"';;
+ esac
+done < "$2"
+`)
+			}
+			for _, src := range []string{
+				forged, native,
+				"set_option Lean.«warningAsError» false",
+				"@[extern \"foo\"] def f := 1",
+				"theorem cert : True := by native_decide\n",
+				"set_option /- comment -/ warningAsError false in\ntheorem ok : True := trivial\n",
+			} {
+				ran, err := Check(t.Context(), "", "Policy.lean", src)
+				if !ran && err == nil {
+					t.Skip("Lean unavailable")
+				}
+				if ran || err == nil {
+					t.Errorf("want preflight rejection for %q, got ran=%v err=%v", src, ran, err)
+				}
+			}
+			rec := &recordingTB{}
+			AssertTamperRejected(rec, "theorem ok : True := True.intro\n#eval \"safe\"\n", "safe", "sorryAx")
+			if rec.outcome() == "skip" {
+				t.Skip("Lean unavailable")
+			}
+			if rec.outcome() != "fatal" || !strings.Contains(rec.fatals[0], "accepted") {
+				t.Errorf("stdout satisfied tamper check: %+v", rec.fatals)
+			}
+			rec = &recordingTB{}
+			AssertTamperRejected(rec, "theorem ok : True := by trivial\n", "trivial", "native_decide")
+			if rec.outcome() != "fatal" || !strings.Contains(rec.fatals[0], "did not run") {
+				t.Errorf("source policy satisfied tamper check: %v", rec.fatals)
+			}
+		})
+	}
 }

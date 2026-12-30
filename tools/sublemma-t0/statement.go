@@ -553,3 +553,24 @@ func verifyNegatedTheoremMatch(input *parsedStmt, artifactCode string, pol artif
 	}
 	return nil
 }
+
+// universallyClosed keeps the original binder types and hypotheses inside
+// the proposition to be negated, before any adapter-specific normalization.
+func universallyClosed(stmt *parsedStmt) (parsedStmt, bool) {
+	original := *stmt
+	if len(stmt.binders) > 0 {
+		var groups []string
+		for _, b := range stmt.binders {
+			groups = append(groups, collapseWS(b.raw))
+		}
+		original.rawType = "∀ " + strings.Join(groups, " ") + ", " + stmt.rawType
+		original.binders = nil
+		var err error
+		original.typeTokens, err = lexLeanTokens(original.rawType)
+		if err != nil {
+			return parsedStmt{}, false
+		}
+	}
+
+	return original, true
+}

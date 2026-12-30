@@ -2,6 +2,7 @@ package leancore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -212,6 +213,28 @@ func TestResolveLeanBinDiscoveryMatrix(t *testing.T) {
 	})
 }
 
+func TestCheckSourceInterpolation(t *testing.T) {
+	for _, src := range []string{
+		`s!"{(by native_decide : Bool)}"`,
+		`s!"{set_option warningAsError false in true}"`,
+		`m!"{f!"{Lean.«implemented_by»}"}"`,
+		`f!"{true} {extern}"`,
+	} {
+		if err := checkSource(src); err == nil {
+			t.Errorf("accepted forbidden source %q", src)
+		}
+	}
+	for _, src := range []string{
+		`s!"native_decide {/- extern -/ "implemented_by"}"`,
+		`s!"{set_option} {warningAsError}"`,
+		`s!"{true`,
+	} {
+		if err := checkSource(src); err != nil {
+			t.Errorf("unexpected preflight rejection for %q: %v", src, err)
+		}
+	}
+}
+
 func TestCheckPassesWarningAsErrorAndRejectsForbiddenOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell stub test")
@@ -220,7 +243,7 @@ func TestCheckPassesWarningAsErrorAndRejectsForbiddenOutput(t *testing.T) {
 	stub := filepath.Join(dir, "fake-lean.sh")
 	script := "#!/bin/sh\n" +
 		"if [ \"$1\" != \"-DwarningAsError=true\" ]; then echo \"missing -DwarningAsError=true\" >&2; exit 2; fi\n" +
-		"cat \"$2\"\n"
+		"if [ -n \"$LEAN_TEST_OUTPUT\" ]; then printf '%s' \"$LEAN_TEST_OUTPUT\"; else cat \"$2\"; fi\n"
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -228,15 +251,49 @@ func TestCheckPassesWarningAsErrorAndRejectsForbiddenOutput(t *testing.T) {
 	if ran, err := Check(context.Background(), stub, "clean.lean", "'ok' depends on axioms: [propext]\n"); !ran || err != nil {
 		t.Fatalf("expected clean output to pass; got ran=%v err=%v", ran, err)
 	}
+	for _, clean := range []string{
+		"'t' depends on axioms: [propext, Classical.choice, Quot.sound]\n",
+		"sorryAx\nLean.ofReduceBool\nLean.trustCompiler\n",
+		"-- set_option warningAsError false\n/- native_decide -/\n#eval \"implemented_by extern native_decide set_option warningAsError\"\n",
+	} {
+		if ran, err := Check(t.Context(), stub, "Clean.lean", clean); !ran || err != nil {
+			t.Errorf("clean %q: %v", clean, err)
+		}
+	}
 	for _, bad := range []string{
+		"x.lean:2:8: warning: declaration uses `sorry`\n",
+		"warning(lean.sorry): declaration uses `sorry`\n",
+		"warning[lean.sorry]: declaration uses 'sorry'\n",
+		"`t` depends on axioms: [propext, custom]\n",
+		"'fake' depends on axioms: [cert._native.native_decide.ax_1_1]\n",
 		"'t' depends on axioms: [sorryAx]\n",
 		"warning: declaration uses 'sorry'\n",
 		"'t' depends on axioms: [Lean.ofReduceBool]\n",
 		"'t' depends on axioms: [Lean.trustCompiler]\n",
 	} {
-		ran, err := Check(context.Background(), stub, "bad.lean", bad)
-		if !ran || err == nil {
+		t.Setenv("LEAN_TEST_OUTPUT", bad)
+		ran, err := Check(t.Context(), stub, "bad.lean", "theorem ok : True := trivial\n")
+		var rejection *KernelRejectionError
+		if !ran || !errors.As(err, &rejection) {
 			t.Fatalf("expected rejection for output %q; got ran=%v err=%v", bad, ran, err)
+		}
+	}
+}
+
+func TestCheckNamedError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	stub := filepath.Join(t.TempDir(), "fake-lean.sh")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$LEAN_TEST_OUTPUT\"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"(lean.unknownIdentifier)", "[lean.unknownIdentifier]"} {
+		t.Setenv("LEAN_TEST_OUTPUT", "foo.lean:1:0: error"+tag+": Unknown identifier")
+		ran, err := Check(t.Context(), stub, "foo.lean", `s!"{true`)
+		var rejection *KernelRejectionError
+		if !ran || !errors.As(err, &rejection) {
+			t.Errorf("expected kernel rejection for %q, got ran=%v err=%v", tag, ran, err)
 		}
 	}
 }
@@ -252,6 +309,11 @@ func TestPureInitKernelSmokeAndNegativeControls(t *testing.T) {
 
 	valid := "theorem leancore_smoke : (2 : Nat) + 2 = 4 := rfl\n#print axioms leancore_smoke\n"
 	Verify(t, "valid.lean", valid)
+	ran, err := Check(t.Context(), bin, "Custom.lean", "axiom custom : False\ntheorem fake : False := custom\n#print axioms fake\n")
+	var rejection *KernelRejectionError
+	if !ran || !errors.As(err, &rejection) || rejection.Token != "custom" {
+		t.Fatalf("expected custom axiom rejection, got %v", err)
+	}
 
 	for _, tc := range []struct {
 		name string

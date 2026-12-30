@@ -68,9 +68,9 @@ into native tool inputs:
   `¬ CapSetExists d k`, `∀ S : Finset (Fin d → ZMod 3), IsCapSet S → S.card < k`,
   `RamseyNumber s t ≤ n`, `¬ ∃ G : SimpleGraph (Fin n), G.CliqueFree s ∧ Gᶜ.CliqueFree t`,
   `¬ SidonSetExists u k`, `∀ S : Finset (Fin u), IsSidon S → S.card < k`),
-  verifies the emitted `EvolveCex.<thm> : Internal.checkAll = true` declaration
-  and `EvolveCex.Internal` parameter definitions, and resolves `refuted_t0`
-  after certification.
+  checks the exact `EvolveCex.Internal` parameters and requires certification
+  of `EvolveCex.<thm> : ¬ (<original goal>)` for `refuted_t0`. Witnesses proving
+  only `Internal.checkAll = true` leave statement queries unresolved.
 - **`arith-witness` (`certifier_dispatch`)**: Parses bounded integer existential
   (`∃ n, lo ≤ n ∧ n ≤ hi ∧ P n` → `mode: "exists"`, resolving `proved_t0`) and
   bounded universal (`∀ n, lo ≤ n → n ≤ hi → P n` → `mode: "forall_refute"`,

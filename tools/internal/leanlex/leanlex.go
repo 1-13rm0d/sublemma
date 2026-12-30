@@ -160,6 +160,17 @@ func scanInterpolatedStringEnd(s string, i int) int {
 	return scanInterpolation(s, i, nil)
 }
 
+// InterpHoleTokens returns tokens from all holes, including nested holes and
+// enclosing braces, with byte offsets relative to lit. It reports false unless
+// lit is a single complete interpolated string.
+func InterpHoleTokens(lit string) ([]Token, bool) {
+	var holes []Token
+	if scanInterpolation(lit, 0, &holes) != len(lit) {
+		return nil, false
+	}
+	return holes, true
+}
+
 // scanInterpolation optionally collects hole tokens in source order, including
 // their enclosing braces. Nested strings share the same iterative scan.
 func scanInterpolation(s string, i int, holes *[]Token) int {

@@ -92,8 +92,8 @@ func lintCode(src string, toks []Token, opts LintOptions) error {
 		}
 		switch t.Kind {
 		case TokenInterpString:
-			var holes []Token
-			if scanInterpolation(w, 0, &holes) != len(w) {
+			holes, ok := InterpHoleTokens(w)
+			if !ok {
 				return errors.New("unclosed Lean token")
 			}
 			if err := lintCode(w, holes, opts); err != nil {

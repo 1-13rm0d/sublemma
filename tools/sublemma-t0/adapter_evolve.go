@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -51,7 +50,7 @@ func adaptEvolveCex(stmt *parsedStmt) (*adaptedPlan, bool) {
 		nativeQuery: nativeQuery,
 		refute:      true,
 		verifyAndBind: func(code string) (string, string, error) {
-			if err := verifyEvolveArtifact(code, params); err != nil {
+			if err := verifyEvolveArtifact(code, params, stmt); err != nil {
 				return "", "", err
 			}
 			return code, params.expectedDecl, nil
@@ -404,24 +403,17 @@ func makeSidonParams(universe, target int) (evolveParams, bool) {
 	}, true
 }
 
-// verifyEvolveArtifact checks that the emitted evolve-cex Lean file proves the
-// exact expected theorem (`EvolveCex.<thm> : Internal.checkAll = true`) and
-// defines the exact matching parameters inside `EvolveCex.Internal`.
-func verifyEvolveArtifact(code string, params evolveParams) error {
+// The public theorem itself must bridge to the original goal. The pipeline
+// certifies this same declaration, including its transitive axioms.
+func verifyEvolveArtifact(code string, params evolveParams, stmt *parsedStmt) error {
 	pol := artifactPolicy{allowInternalDefsNS: "EvolveCex.Internal"}
-	pub, err := extractPublicTheorem(code, pol)
-	if err != nil {
+	target, ok := universallyClosed(stmt)
+	if !ok {
+		return fmt.Errorf("invalid evolve-cex goal binders")
+	}
+	target.fullName = params.expectedDecl
+	if err := verifyNegatedTheoremMatch(&target, code, pol); err != nil {
 		return err
-	}
-	if pub.fullName != params.expectedDecl {
-		return fmt.Errorf("evolve-cex theorem mismatch: got %s, want %s", pub.fullName, params.expectedDecl)
-	}
-	if len(pub.binders) != 0 {
-		return errors.New("evolve-cex theorem has unexpected binders")
-	}
-	tt := tokTexts(stripOuterParens(pub.typeTokens))
-	if len(tt) != 3 || tt[0] != "Internal.checkAll" || tt[1] != "=" || tt[2] != "true" {
-		return errors.New("evolve-cex theorem type mismatch: expected Internal.checkAll = true")
 	}
 
 	// Verify exact parameter definitions inside EvolveCex.Internal.

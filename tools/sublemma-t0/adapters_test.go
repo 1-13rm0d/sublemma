@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -267,7 +269,7 @@ func TestEvolveCexAdapterExtractionAndTamperRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Run("positive_extraction_and_refuted_t0", func(t *testing.T) {
+	t.Run("extraction_rejects_boolean_only", func(t *testing.T) {
 		for _, tc := range []struct {
 			name      string
 			stmt      string
@@ -331,8 +333,79 @@ func TestEvolveCexAdapterExtractionAndTamperRejection(t *testing.T) {
 				p := pipeline{index: idx, minScore: 3, runner: cr, verifier: v}
 				s := tc.stmt
 				r := p.run(t.Context(), &s, "", "")
-				if r.Verdict != "refuted_t0" || cr.gotTool != "evolve-cex" || cr.gotQuery != tc.wantQuery {
-					t.Fatalf("got verdict=%s tool=%s query=%q; want refuted_t0, evolve-cex, %q", r.Verdict, cr.gotTool, cr.gotQuery, tc.wantQuery)
+				unresolved(t, r)
+				if !strings.Contains(r.Reason, "statement equivalence rejected") || cr.gotTool != "evolve-cex" || cr.gotQuery != tc.wantQuery {
+					t.Fatalf("unexpected result %+v, query %q", r, cr.gotQuery)
+				}
+			})
+		}
+	})
+
+	t.Run("singleton_bridge", func(t *testing.T) {
+		const stmt = "theorem ub : ∀ S : List (List Nat), IsCapSet 1 S → S.length < 1 := by sorry"
+		const bridge = `namespace EvolveCex
+namespace Internal
+def capDim : Nat := 1
+def capTarget : Nat := 1
+end Internal
+theorem cap_set_d1_k1 : ¬ (∀ S : List (List Nat), IsCapSet 1 S → S.length < 1) := by
+  intro h
+  exact Nat.lt_irrefl 1 (h [[0]] (by simp [IsCapSet]))
+end EvolveCex
+`
+		// Supply a fixed test predicate in the verifier context. Artifacts must
+		// never get to define the meaning of the input predicate themselves.
+		const prelude = `def IsCapSet (d : Nat) (s : List (List Nat)) : Prop :=
+  (∀ v ∈ s, v.length = d) ∧ ∀ x ∈ s, ∀ y ∈ s, x = y
+`
+		for _, mode := range []string{"stub", "real"} {
+			t.Run(mode, func(t *testing.T) {
+				var v Verifier
+				if mode == "stub" {
+					if runtime.GOOS == "windows" {
+						t.Skip("POSIX shell stub")
+					}
+					bin := filepath.Join(t.TempDir(), "lean")
+					if err := os.WriteFile(bin, []byte(`#!/bin/sh
+echo "'EvolveCex.cap_set_d1_k1' does not depend on any axioms"
+`), 0700); err != nil {
+						t.Fatal(err)
+					}
+					v = local(bin)
+				} else {
+					if _, err := exec.LookPath("lean"); err != nil {
+						t.Skip("lean unavailable")
+					}
+					v = verifyFunc(func(ctx context.Context, code, decl string) ([]string, error) {
+						return local("").Verify(ctx, prelude+code, decl)
+					})
+				}
+				cr := &captureRunner{code: bridge}
+				p := pipeline{index: idx, minScore: 3, runner: cr, verifier: v}
+				s := stmt
+				if r := p.run(t.Context(), &s, "", ""); r.Verdict != "refuted_t0" {
+					t.Fatalf("%+v", r)
+				}
+				for _, bad := range []string{
+					makeMockEvolveLean("cap-set", 1, 1, 0),
+					strings.Replace(bridge, "S.length < 1", "S.length < 0", 1),
+					strings.Replace(bridge, "¬ (", "(", 1),
+					strings.Replace(bridge, "capTarget : Nat := 1", "capTarget : Nat := 2", 1),
+				} {
+					cr.code = bad
+					r := p.run(t.Context(), &s, "", "")
+					unresolved(t, r)
+					if !strings.Contains(r.Reason, "statement equivalence rejected") {
+						t.Fatalf("%+v", r)
+					}
+				}
+				if mode == "real" {
+					cr.code = strings.Replace(bridge, "[[0]]", "[[]]", 1)
+					r := p.run(t.Context(), &s, "", "")
+					unresolved(t, r)
+					if !strings.Contains(r.Reason, "verification failed") {
+						t.Fatalf("%+v", r)
+					}
 				}
 			})
 		}
@@ -340,6 +413,7 @@ func TestEvolveCexAdapterExtractionAndTamperRejection(t *testing.T) {
 
 	t.Run("tampered_evolve_artifacts_rejected", func(t *testing.T) {
 		stmt := "theorem no_cap : ¬ CapSetExists 4 20 := by sorry"
+		bridge := strings.Replace(makeMockEvolveLean("cap-set", 4, 20, 0), "Internal.checkAll = true", "¬ (¬ CapSetExists 4 20)", 1)
 		v := certServerForDecl(t, "", nil)
 		for _, tc := range []struct {
 			name string
@@ -347,11 +421,11 @@ func TestEvolveCexAdapterExtractionAndTamperRejection(t *testing.T) {
 		}{
 			{"wrong_params_artifact", makeMockEvolveLean("cap-set", 2, 3, 0)},
 			{"wrong_objective_artifact", makeMockEvolveLean("sidon", 4, 20, 0)},
-			{"tampered_capDim_def", strings.Replace(makeMockEvolveLean("cap-set", 4, 20, 0), "def capDim : Nat := 4", "def capDim : Nat := 2", 1)},
-			{"tampered_capDim_trailing_expr", strings.Replace(makeMockEvolveLean("cap-set", 4, 20, 0), "def capDim : Nat := 4", "def capDim : Nat := 4 + 1", 1)},
-			{"smuggled_variable_in_evolve", "variable (h : False)\n" + makeMockEvolveLean("cap-set", 4, 20, 0)},
-			{"smuggled_import_in_evolve", "import Mathlib\n" + makeMockEvolveLean("cap-set", 4, 20, 0)},
-			{"tampered_theorem_type", strings.Replace(makeMockEvolveLean("cap-set", 4, 20, 0), "Internal.checkAll = true", "1 + 1 = 2", 1)},
+			{"tampered_capDim_def", strings.Replace(bridge, "def capDim : Nat := 4", "def capDim : Nat := 2", 1)},
+			{"tampered_capDim_trailing_expr", strings.Replace(bridge, "def capDim : Nat := 4", "def capDim : Nat := 4 + 1", 1)},
+			{"smuggled_variable_in_evolve", "variable (h : False)\n" + bridge},
+			{"smuggled_import_in_evolve", "import Mathlib\n" + bridge},
+			{"tampered_theorem_type", strings.Replace(bridge, "¬ (¬ CapSetExists 4 20)", "1 + 1 = 2", 1)},
 			{"unrelated_theorem", "theorem goal : 1 + 1 = 2 := by decide"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -741,6 +815,11 @@ func TestAdapterInvariance(t *testing.T) {
 				code := makeMockEvolveLean("sidon", 100, 12, 0)
 				want := "EvolveCex.sidon_u100_k12"
 				if evolve {
+					typ := stmt.rawType
+					if name == "binder" {
+						typ = "∀ (S : Finset (Fin 100)) (h : IsSidon S), S.card < 12"
+					}
+					code = strings.Replace(code, "Internal.checkAll = true", "¬ ("+typ+")", 1)
 					if plan.nativeQuery != "evolve-cex sidon 100 12" {
 						t.Fatal(plan.nativeQuery)
 					}

@@ -162,7 +162,7 @@ func (g *TamperGroup) assertRejected(ctx context.Context, tb testing.TB, check c
 		if err == nil {
 			err = errors.New("lean did not run")
 		}
-		tb.Fatalf("leancore.AssertTamperRejected: tampered check did not run: %v", err)
+		tb.Fatalf("leancore.AssertTamperRejected: tampered check did not run (no kernel rejection): %v", err)
 		return false
 	}
 	if err == nil {

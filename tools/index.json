@@ -376,6 +376,17 @@
       "invoke_template": "go run ./premise-search --catalog {catalog} --toolchain {toolchain} --query {query}"
     },
     {
+      "name": "presburger-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "logic",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["presburger", "integer linear programming", "divisibility", "farkas", "3-sat"],
+      "lean_constants": [],
+      "invoke_template": "go run ./presburger-cert -mode solve -spec {spec}"
+    },
+    {
       "name": "prime-bound-cert",
       "lang": "go",
       "role": "certifier",

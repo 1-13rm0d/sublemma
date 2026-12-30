@@ -192,3 +192,63 @@ class TaskTests(unittest.TestCase):
                          {"slow": "timeout", "fast": None})
         self.assertEqual(summary["error_classes"], {"timeout": 1})
         self.assertEqual(summary["solved_ids"], ["fast"])
+
+    def test_turn_verdicts(self):
+        good = {"forbidden_constants_ok": True}
+        bad = {"forbidden_constants_ok": False}
+        for tier in ("t0", "tier1"):
+            for solved, error, row_flags, ladder, restricted, clean, passed in [
+                (True, "", {}, {}, False, True, True),
+                ("false", "lean_error", {}, {}, False, True, False),
+                ("true", "", {}, {}, False, True, False),
+                (1, "", {}, {}, False, True, False),
+                (True, "lean_error", {}, {}, False, True, False),
+                (True, "", {}, {}, True, False, False),
+                (True, "", good, {}, True, True, True),
+                (True, "", {}, good, True, True, True),
+                (True, "", bad, good, False, False, False),
+                (True, "", good, bad, True, False, False),
+                (True, "", {"forbidden_constants_ok": 1}, {}, True, False, False),
+            ]:
+                row = dict(record_type="turn", tier=tier, solved=solved, error_class=error, **row_flags)
+                item = dict(self.item, forbidden_constants=["Bad"] if restricted else [])
+                with self.subTest(row=row, ladder=ladder, restricted=restricted):
+                    res = dict(item=item, breadcrumbs=[row], ladder=ladder, wall_ms=1)
+                    attempts, meta = ev.extract_attempts(res, self.args)
+                    self.assertIs(meta["solved"], passed)
+                    self.assertIs(attempts[0]["check_ok"], passed)
+                    self.assertIs(attempts[0]["certify_ok"], passed)
+                    self.assertIs(attempts[0]["forbidden_constants_ok"], clean)
+                    metrics = ev.compute_slice_metrics([item], attempts, "", None, self.directory, tier)
+                    self.assertEqual(metrics["pass@1"], float(passed))
+
+    def test_fallback_constants(self):
+        for timeout in (True, False):
+            for ladder, clean in [({}, False), ({"forbidden_constants_ok": False}, False),
+                                  ({"forbidden_constants_ok": True}, True)]:
+                with self.subTest(timeout=timeout, ladder=ladder):
+                    res = dict(item=dict(self.item, forbidden_constants=["Bad"]), breadcrumbs=[],
+                               ladder=ladder, timed_out=timeout, wall_ms=1)
+                    attempts, _ = ev.extract_attempts(res, self.args)
+                    self.assertIs(attempts[0]["forbidden_constants_ok"], clean)
+                    self.assertFalse(attempts[0]["certify_ok"])
+
+    def test_outer_proof(self):
+        for statement, suffix in [
+            ("def x := 1\ntheorem demo : x = 1", " := by\n  sorry\n"),
+            ("theorem «sorry» : True", " := by\n  sorry\n"),
+            ("example : True := by -- sorry", "\n  sorry\n"),
+            ("theorem sorry_free : True", " := by\n  sorry\n"),
+            ("theorem demo (h : True := by trivial) : True", " := by\n  sorry\n"),
+            ("theorem demo {x : Nat := 0} [h : C (by sorry)] : True", " := by\n  sorry\n"),
+            ('example : "sorry := by" = "sorry := by"', " := by\n  sorry\n"),
+            ("example : True /- /- sorry -/ := by -/", " := by\n  sorry\n"),
+            ("example : True -- sorry := by", "\n  := by\n    sorry\n"),
+            ("example : True :=", " by\n  sorry\n"),
+            ("example : True := /- why -/ by", "\n  sorry\n"),
+            ("example : True := by trivial", "\n"),
+            ("example : True := True.intro", "\n"),
+            ("example : True := sorry", "\n"),
+        ]:
+            with self.subTest(statement=statement):
+                self.assertEqual(ev.build_stub_source({"statement": statement}), statement + suffix)

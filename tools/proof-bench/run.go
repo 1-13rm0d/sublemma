@@ -69,7 +69,7 @@ func (r *runner) post(path, token string, payload, response any) error {
 }
 
 type completion struct {
-	Choices []struct{ Message struct{ Content string } }
+	Choices []struct{ Message *struct{ Content *string } }
 	Usage   struct {
 		Prompt     int64 `json:"prompt_tokens"`
 		Completion int64 `json:"completion_tokens"`
@@ -77,9 +77,9 @@ type completion struct {
 }
 
 type verdict struct {
-	Error       string            `json:"error"`
-	Stderr      string            `json:"stderr"`
-	Diagnostics []json.RawMessage `json:"diagnostics"`
+	Error       string `json:"error"`
+	Stderr      string `json:"stderr"`
+	Diagnostics []any  `json:"diagnostics"`
 
 	OK        *bool    `json:"ok"`
 	Axioms    []string `json:"axioms"`
@@ -92,7 +92,11 @@ func missingDiagnostic(value any) bool {
 	case string:
 		return isMissingOleanMessage(d)
 	case map[string]any:
-		return missingDiagnostic(d["message"]) || missingDiagnostic(d["data"])
+		for _, item := range d {
+			if missingDiagnostic(item) {
+				return true
+			}
+		}
 	case []any:
 		for _, item := range d {
 			if missingDiagnostic(item) {
@@ -107,16 +111,17 @@ func (v verdict) missingOlean() bool {
 	if isMissingOleanMessage(v.Error) || isMissingOleanMessage(v.Stderr) {
 		return true
 	}
-	for _, raw := range v.Diagnostics {
-		var d any
-		if json.Unmarshal(raw, &d) == nil && missingDiagnostic(d) {
-			return true
-		}
-	}
-	return false
+	return missingDiagnostic(v.Diagnostics)
+}
+
+func (v verdict) hasEvidence() bool {
+	return v.Clean != nil || v.Constants != nil
 }
 
 func (v verdict) clean(forbidden []string) bool {
+	if v.Clean != nil && !*v.Clean {
+		return false
+	}
 	for _, f := range forbidden {
 		for _, c := range v.Constants {
 			if c == f || strings.HasPrefix(c, f+".") {
@@ -124,14 +129,14 @@ func (v verdict) clean(forbidden []string) bool {
 			}
 		}
 	}
-	return v.Clean == nil || *v.Clean
+	return len(forbidden) == 0 || v.hasEvidence()
 }
 
 func (r *runner) try(t task, shot int, temp float64) (attempt, error) {
 	start := time.Now()
 	a := attempt{
 		ID: t.ID, Shot: shot, Tier: "tier1", Toolchain: first(t.Toolchain, "unspecified"), Model: r.model,
-		Axioms: []string{}, Clean: true, Time: start.UTC().Format(time.RFC3339Nano),
+		Axioms: []string{}, Clean: len(t.Forbidden) == 0, Time: start.UTC().Format(time.RFC3339Nano),
 	}
 	header, by := splitHeader(t.Statement)
 	header += " :="
@@ -154,7 +159,11 @@ func (r *runner) try(t task, shot int, temp float64) (attempt, error) {
 	}
 	a.Prompt = c.Usage.Prompt
 	a.Completion = c.Usage.Completion
-	body := strings.TrimSpace(c.Choices[0].Message.Content)
+	message := c.Choices[0].Message
+	if message == nil || message.Content == nil {
+		return a, errors.New("completion: missing message content")
+	}
+	body := strings.TrimSpace(*message.Content)
 	a.Apply = body != ""
 	if !a.Apply {
 		a.Error = "empty_completion"
@@ -187,11 +196,15 @@ func (r *runner) try(t task, shot int, temp float64) (attempt, error) {
 			if v.Axioms != nil {
 				a.Axioms = v.Axioms
 			}
-			a.Clean = a.Clean && v.clean(t.Forbidden)
+			// Either phase may supply evidence. A negative check stops here,
+			// while an omitted check leaves certification to establish cleanliness.
+			if v.hasEvidence() {
+				a.Clean = v.clean(t.Forbidden)
+			}
 			if phase == "/check" {
 				a.CPU = energy
 				a.Check = *v.OK
-				if !a.Check || !a.Clean || !a.standard() {
+				if !a.Check || (v.hasEvidence() && !a.Clean) || !a.standard() {
 					a.Error = "check"
 				}
 			} else {

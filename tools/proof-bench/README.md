@@ -105,7 +105,8 @@ Dry runs print counts without requests or writes. Live runs accept HTTPS or
 loopback HTTP, refuse redirects, and send the optional bearer token only to
 inference. POST `/v1/chat/completions` receives only `model`, `messages`,
 `temperature`, and `max_tokens`. Return one choice with `message.content`
-containing the bare proof body. Defaults are `-shots 4`,
+containing the bare proof body. Missing or null content stops the run.
+An empty or whitespace-only string records `empty_completion`. Defaults are `-shots 4`,
 `-temp-schedule 0.0,0.6,0.85,1.0` (repeat the last temperature),
 `-max-tokens 512` and per-request `-timeout 60s`.
 
@@ -122,7 +123,11 @@ even when the environment failure occurs during certification.
 Other non-200 responses and malformed verdicts stop the run.
 The runner checks `constants_used` against each forbidden name. An exact match
 or a dot-qualified descendant counts as a leak, as does an explicit
-`forbidden_constants_ok: false`. Either prevents certification. Without a
+`forbidden_constants_ok: false`. A rejection in either phase prevents
+certification even if other evidence conflicts. For restricted tasks, at
+least one phase must supply a boolean flag or a `constants_used` array
+(which may be empty). If both omit evidence, the attempt counts as a
+forbidden constant leak and cannot certify. Without a
 worker both check and certification remain false. Each run appends validated
 rows to a new private file and prints a summary. Request errors stop the run,
 preserving prior rows. Use a fresh path for each run.

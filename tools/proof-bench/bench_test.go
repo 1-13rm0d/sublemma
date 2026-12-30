@@ -672,6 +672,8 @@ func TestScoreMissingOlean(t *testing.T) {
 
 func TestRunMissingOlean(t *testing.T) {
 	for _, tc := range []struct{ phase, fields, want string }{
+		{"/check", `"diagnostics":[{"severity":"error","text":"unknown module prefix MissingProject"}]`, missingOlean},
+		{"/certify", `"diagnostics":[{"extra":[{"detail":"` + missingObject + `"}]}]`, missingOlean},
 		{"/check", `"diagnostics":["` + missingObject + `"]`, missingOlean},
 		{"/check", `"error":"Unknown module prefix F"`, missingOlean},
 		{"/certify", `"diagnostics":[{"data":{"message":"` + missingObject + `"}}]`, missingOlean},
@@ -791,4 +793,61 @@ func TestStatementHashDiagnostics(t *testing.T) {
 	}
 	check(t, statement, digest(statement), "mismatch", "got "+digest(statement), "expected "+canonical)
 	check(t, statement, canonical)
+}
+
+func TestForbiddenEvidence(t *testing.T) {
+	forbidden := []string{"Bad"}
+	if (verdict{}).clean(forbidden) || !(verdict{}).clean(nil) {
+		t.Fatal("missing evidence must fail only for restricted tasks")
+	}
+	const good = `,"constants_used":[]`
+	const yes = `,"forbidden_constants_ok":true`
+	const no = `,"forbidden_constants_ok":false`
+	for _, tc := range []struct {
+		check, certify string
+		want           bool
+	}{
+		{"", "", false}, {good, "", true}, {"", yes, true}, {yes, good, true},
+		{no, good, false}, {good, no, false},
+		{yes + `,"constants_used":["Bad"]`, good, false},
+		{good, yes + `,"constants_used":["Bad.child"]`, false},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/chat":
+				fmt.Fprint(w, `{"choices":[{"message":{"content":"by trivial"}}]}`)
+			case "/check":
+				fmt.Fprintf(w, `{"ok":true%s}`, tc.check)
+			case "/certify":
+				fmt.Fprintf(w, `{"ok":true,"axioms":[]%s}`, tc.certify)
+			}
+		}))
+		r := runner{chat: s.URL + "/chat", lean: s.URL}
+		a, err := r.try(task{ID: "x", Statement: "example : True", Forbidden: forbidden}, 1, 0)
+		s.Close()
+		if err != nil || a.Clean != tc.want || a.Cert != tc.want {
+			t.Error(tc, a, err)
+		}
+	}
+}
+
+func TestCompletionSchema(t *testing.T) {
+	for _, tc := range []struct {
+		choice string
+		valid  bool
+	}{
+		{`{}`, false}, {`{"message":null}`, false}, {`{"message":{}}`, false},
+		{`{"message":{"content":null}}`, false}, {`{"message":{"content":""}}`, true},
+		{`{"message":{"content":" \n "}}`, true},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"choices":[%s]}`, tc.choice)
+		}))
+		r := runner{chat: s.URL}
+		a, err := r.try(task{ID: "x", Statement: "example : True"}, 1, 0)
+		s.Close()
+		if (err == nil) != tc.valid || tc.valid && (a.Apply || a.Error != "empty_completion") {
+			t.Error(tc, a, err)
+		}
+	}
 }

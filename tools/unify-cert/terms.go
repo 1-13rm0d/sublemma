@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -120,7 +121,20 @@ func trap(err *error) {
 }
 func name(n string) bool { return len(n) <= 128 && strings.TrimSpace(n) != "" }
 
+// Canonicalize each Unicode simple-fold cycle, matching strictjson's
+// equivalence relation for JSON object keys.
+func metaKey(n string) string {
+	return strings.Map(func(r rune) rune {
+		key := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			key = min(key, next)
+		}
+		return key
+	}, n)
+}
+
 type validation struct {
+	used  map[string]bool
 	arity map[string]int
 	nodes int
 	dup   *witness
@@ -162,6 +176,12 @@ func validate(s spec) *validation {
 	for i, e := range s.Equations {
 		v.visit(e.L, d, 1, location{i, "/lhs"})
 		v.visit(e.R, d, 1, location{i, "/rhs"})
+	}
+	v.used = make(map[string]bool, len(v.arity))
+	for n := range v.arity {
+		key := metaKey(n)
+		require(!v.used[key], "case-colliding metavariable names")
+		v.used[key] = true
 	}
 	return v
 }

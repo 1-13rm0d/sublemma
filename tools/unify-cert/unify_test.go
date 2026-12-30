@@ -315,3 +315,27 @@ func TestRefutationPrefix(t *testing.T) {
 		t.Fatal("accepted missing prefix")
 	}
 }
+
+func TestMetaCase(t *testing.T) {
+	for _, input := range []string{
+		`{"equations":[{"lhs":{"meta":"F","spine":[]},"rhs":{"meta":"f","spine":[]}}]}`,
+		string(encode(t, problem(flex("S"), flex("ſ"), 0))),
+	} {
+		var out bytes.Buffer
+		if err := run(nil, strings.NewReader(input), &out); err == nil || !strings.Contains(err.Error(), "case-colliding metavariable") || out.Len() != 0 {
+			t.Errorf("%s: %v, %s", input, err, out.String())
+		}
+	}
+	for name, want := range map[string]string{"_h1": "_H2", "_H1": "_H2", "F": "_H1"} {
+		var out bytes.Buffer
+		if err := run(nil, bytes.NewReader(encode(t, problem(flex(name), flex("G"), 0))), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), `"meta":"`+want+`"`) {
+			t.Errorf("%s: expected %s in %s", name, want, out.String())
+		}
+		if err := run([]string{"-mode", "verify"}, &out, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}
+}

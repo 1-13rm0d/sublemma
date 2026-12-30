@@ -325,3 +325,22 @@ func TestBudgetedRunDistinguishesExactFromBestWitnessAndCLI(t *testing.T) {
 		t.Fatal("expected VerifyFoolingSet to reject out-of-bounds second cell")
 	}
 }
+
+func TestStdinBound(t *testing.T) {
+	const input = `{"matrix":["01","10"],"target":0,"cap":1}`
+	const limit = 16 << 20
+	data := bytes.Repeat([]byte(" "), limit+2)
+	copy(data, input)
+	for _, size := range []int{limit, limit + 2} {
+		in := bytes.NewReader(data[:size])
+		var out, stderr bytes.Buffer
+		code := run([]string{"-spec", "-"}, in, &out, &stderr)
+		if size == limit {
+			if code != 0 || out.Len() == 0 {
+				t.Errorf("at limit: code %d, stderr %s", code, stderr.String())
+			}
+		} else if code != 2 || out.Len() != 0 || !bytes.Contains(stderr.Bytes(), []byte("exceeds max-bytes")) || in.Len() != 1 {
+			t.Errorf("over limit: code %d, remaining %d, stderr %s", code, in.Len(), stderr.String())
+		}
+	}
+}

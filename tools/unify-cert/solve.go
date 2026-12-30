@@ -13,7 +13,7 @@ type guard struct {
 }
 type state struct {
 	budget
-	arity   map[string]int
+	used    map[string]bool
 	guards  map[string][]guard
 	sub     subst
 	serial  int
@@ -23,10 +23,10 @@ type state struct {
 }
 
 func start(s spec, v *validation) *state {
-	m := &state{arity: v.arity, guards: map[string][]guard{}, sub: subst{}, trace: []step{}}
+	m := &state{used: v.used, guards: map[string][]guard{}, sub: subst{}, trace: []step{}}
 	if s.Tel != nil {
 		for n, t := range *s.Tel {
-			k, ok := m.arity[n]
+			k, ok := v.arity[n]
 			require(ok && len(t.Params) == k, "bad telescope arity")
 			names := []string{}
 			deps := func(ds []string) {
@@ -46,12 +46,12 @@ func start(s spec, v *validation) *state {
 	}
 	return m
 }
-func (m *state) fresh(k int) string {
+func (m *state) fresh() string {
 	for {
 		m.serial++
 		n := fmt.Sprintf("_H%d", m.serial)
-		if _, ok := m.arity[n]; !ok {
-			m.arity[n] = k
+		if key := metaKey(n); !m.used[key] {
+			m.used[key] = true
 			return n
 		}
 	}
@@ -68,7 +68,7 @@ func (m *state) emit(s step) {
 	m.trace = append(m.trace, s)
 }
 func (m *state) project(l location, rule string, keep []int, heads ...*term) *witness {
-	h := m.fresh(len(keep))
+	h := m.fresh()
 	bindings := subst{}
 	for _, f := range heads {
 		x := *f.Spine

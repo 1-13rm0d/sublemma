@@ -362,3 +362,18 @@ func TestBooleanCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayDegree(t *testing.T) {
+	for _, degree := range []uint16{255, 256} {
+		r := ring{n: 1, binary: true}
+		power := poly{mon{degree}: r.one()}
+		s := statement(&r, []poly{r.add(power, r.unit()), power}, poly{axis(0): r.one()})
+		if degree == 256 {
+			reject(t, "prove", s, "degree limit")
+			continue
+		}
+		if got := call(t, "verify", call(t, "prove", s)); got["kind"] != "member" {
+			t.Fatal(got)
+		}
+	}
+}

@@ -75,7 +75,7 @@ masks:
 				continue masks
 			}
 			pending[u.Class] = u
-			r, _ := new(big.Rat).SetString(u.Cost)
+			r, _ := rational(u.Cost)
 			sum.Add(sum, r)
 		}
 		if _, ok := pending[p.Root]; !ok {
@@ -314,6 +314,31 @@ func TestExtractionLimitsAndTies(t *testing.T) {
 		change(&q)
 		if _, err := q.validate(); err == nil {
 			t.Fatal("accepted excessive input")
+		}
+	}
+}
+
+func TestDecimalCosts(t *testing.T) {
+	for input, want := range map[string]string{"010/1": "10", "010": "10", "10/010": "1", "008/1": "8", "0/1": "0", "001/008": "1/8"} {
+		if got, err := rational(input); err != nil || got.RatString() != want {
+			t.Errorf("%q: got %v, %v, want %s", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"1/0", "1/00", "", "/1", "1/", "-1", "1/-2", "+1", "1/2/3", "0x10", "1.5"} {
+		if _, err := rational(input); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+	p := pathProblem([]string{"R"}, []enode{{"n", "R", []string{}, "010/1"}})
+	for total, valid := range map[string]bool{"10": true, "8": false} {
+		data, err := json.Marshal(extractionCert{p, []string{"n"}, total})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err = run([]string{"-mode", "verify-extract", "-spec", "-"}, bytes.NewReader(data), &out)
+		if (err == nil) != valid {
+			t.Errorf("total %s: %v", total, err)
 		}
 	}
 }

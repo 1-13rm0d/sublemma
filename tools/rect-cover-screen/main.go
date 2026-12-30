@@ -17,6 +17,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/1-13rm0d/sublemma/tools/internal/safefile"
+	"github.com/1-13rm0d/sublemma/tools/internal/strictjson"
 )
 
 // MatrixSpec is the JSON input schema for rect-cover-screen.
@@ -994,7 +997,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var raw []byte
 	var err error
 	if *specPath == "-" {
-		raw, err = io.ReadAll(stdin)
+		raw, _, _, err = safefile.ReadSpec("-", stdin, strictjson.DefaultMaxBytes)
 	} else {
 		raw, err = os.ReadFile(*specPath)
 	}

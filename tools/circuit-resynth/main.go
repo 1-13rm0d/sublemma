@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/1-13rm0d/sublemma/tools/internal/safefile"
+	"github.com/1-13rm0d/sublemma/tools/internal/strictjson"
 )
 
 func parseForceIn(raw string) ([]int, error) {
@@ -75,7 +78,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	var circuitBytes []byte
 	if *circuitPath == "-" {
-		circuitBytes, err = io.ReadAll(stdin)
+		circuitBytes, _, _, err = safefile.ReadSpec("-", stdin, strictjson.DefaultMaxBytes)
 	} else {
 		circuitBytes, err = os.ReadFile(*circuitPath)
 	}

@@ -52,8 +52,14 @@ func rational(s string) (*big.Rat, error) {
 	a, b, frac := strings.Cut(s, "/")
 	digits := func(t string) bool { return t != "" && strings.Trim(t, "0123456789") == "" }
 	if len(s) <= 2*maxCostBytes+16 && digits(a) && (!frac || digits(b)) {
-		if r, ok := new(big.Rat).SetString(s); ok {
-			return r, nil
+		// Both parts are decimal even when prefixed by zeros.
+		num, _ := new(big.Int).SetString(a, 10)
+		if !frac {
+			return new(big.Rat).SetInt(num), nil
+		}
+		den, _ := new(big.Int).SetString(b, 10)
+		if den.Sign() > 0 {
+			return new(big.Rat).SetFrac(num, den), nil
 		}
 	}
 	return nil, errors.New("expected nonnegative rational with positive denominator")

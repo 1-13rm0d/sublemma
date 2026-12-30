@@ -68,6 +68,15 @@ func process(mode string, data []byte) (result object, err error) {
 		keys(o, "version", "field", "n", "order", "F", "f")
 		o["proof"] = r.prove(r.list(o["F"]), r.parse(o["f"]))
 	}
+	// Replay the wire representation with fresh verifier counters. Products
+	// can exceed the degree limit even when their sum is small.
+	encoded, err := json.Marshal(o)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := process("verify", encoded); err != nil {
+		return nil, err
+	}
 	return o, nil
 }
 

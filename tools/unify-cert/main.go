@@ -28,6 +28,24 @@ func equalJSON(x, y []byte) bool {
 	return reflect.DeepEqual(parse(x), parse(y))
 }
 
+func decodeInput(data []byte, dst any, verify bool) error {
+	opts := strictjson.Options{DisallowUnknownFields: true, RejectNulls: true, RejectNullArrayElements: true, MaxDepth: 320}
+	if !verify {
+		opts.MaxDepth--
+	}
+	if err := strictjson.DecodeBytes(data, dst, opts); err != nil {
+		return err
+	}
+	canonical, err := json.Marshal(dst)
+	if err != nil {
+		return err
+	}
+	if !equalJSON(data, canonical) {
+		return fmt.Errorf("missing, empty or incorrectly spelled field")
+	}
+	return nil
+}
+
 func run(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("unify-cert", flag.ContinueOnError)
 	mode := fs.String("mode", "solve", "solve or verify")
@@ -48,19 +66,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	if verify {
 		dst = &input
 	}
-	opts := strictjson.Options{DisallowUnknownFields: true, RejectNulls: true, RejectNullArrayElements: true, MaxDepth: 320}
-	if !verify {
-		opts.MaxDepth--
-	}
-	if err := strictjson.DecodeBytes(data, dst, opts); err != nil {
+	if err := decodeInput(data, dst, verify); err != nil {
 		return err
-	}
-	canonical, err := json.Marshal(dst)
-	if err != nil {
-		return err
-	}
-	if !equalJSON(data, canonical) {
-		return fmt.Errorf("missing, empty or incorrectly spelled field")
 	}
 	if verify {
 		if err := check(input); err != nil {
@@ -79,6 +86,13 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	}
 	if int64(len(encoded)) >= strictjson.DefaultMaxBytes {
 		return fmt.Errorf("transcript exceeds verification size limit")
+	}
+	var replay certificate
+	if err := decodeInput(encoded, &replay, true); err != nil {
+		return err
+	}
+	if err := check(replay); err != nil {
+		return err
 	}
 	_, err = out.Write(append(encoded, '\n'))
 	return err

@@ -545,3 +545,26 @@ func TestParseLeanCircuitAndCLIFailClosed(t *testing.T) {
 		t.Fatalf("in-flight stop-file took too long (%v) to cancel blocked solver", time.Since(t0))
 	}
 }
+
+func TestStdinBound(t *testing.T) {
+	const input = "⟨[], 0⟩"
+	table := filepath.Join(t.TempDir(), "identity.table")
+	if err := os.WriteFile(table, []byte("01\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const limit = 16 << 20
+	data := bytes.Repeat([]byte(" "), limit+2)
+	copy(data, input)
+	for _, size := range []int{limit, limit + 2} {
+		in := bytes.NewReader(data[:size])
+		var out, stderr bytes.Buffer
+		code := run([]string{"-circuit", "-", table}, in, &out, &stderr)
+		if size == limit {
+			if code != 0 || out.Len() == 0 {
+				t.Errorf("at limit: code %d, stderr %s", code, stderr.String())
+			}
+		} else if code != 2 || out.Len() != 0 || !bytes.Contains(stderr.Bytes(), []byte("exceeds max-bytes")) || in.Len() != 1 {
+			t.Errorf("over limit: code %d, remaining %d, stderr %s", code, in.Len(), stderr.String())
+		}
+	}
+}

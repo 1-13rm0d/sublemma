@@ -90,15 +90,55 @@ def select_slice_b(manifest: dict, total_n: int = 100) -> tuple[list[dict], set[
     return selected, canary_ids
 
 
+_LEAN_TOKEN = re.compile(
+    r"""--[^\n]*|/-|:=|"(?:\\.|[^"\\])*"|«[^»]*»|'(?:\\.|[^'\\])'|[\w'.!?]+|\S"""
+)
+_COMMENT_EDGE = re.compile(r"/-|-/")
+
+
 def build_stub_source(task: dict) -> str:
+    """Complete a Lean header, considering only outer proof tokens."""
     stmt = task["statement"].strip()
-    if stmt.endswith(":= by"):
-        return stmt + "\n  sorry\n"
-    if stmt.endswith(":="):
-        return stmt + " by\n  sorry\n"
-    if ":= by" in stmt or "sorry" in stmt:
+    tokens = []
+    depth = pos = 0
+    separator = " "
+    while match := _LEAN_TOKEN.search(stmt, pos):
+        token = match[0]
+        pos = match.end()
+        if token.startswith("--"):
+            if pos == len(stmt):
+                separator = "\n  "
+            continue
+        if token == "/-":
+            comments = 1
+            while comments:
+                edge = _COMMENT_EDGE.search(stmt, pos)
+                if not edge:
+                    raise ValueError("unterminated Lean block comment")
+                comments += 1 if edge[0] == "/-" else -1
+                pos = edge.end()
+            continue
+        if depth == 0:
+            if token in ("theorem", "lemma", "example"):
+                tokens.clear()  # Ignore assignments in the preamble.
+            tokens.append(token)
+        if token in ("(", "[", "{", "⦃", "⟨"):
+            depth += 1
+        elif token in (")", "]", "}", "⦄", "⟩"):
+            depth = max(0, depth - 1)
+
+    # A trailing line comment forces the assignment onto a continuation line.
+    tactic = "\n    sorry\n" if separator.startswith("\n") else "\n  sorry\n"
+    if ":=" in tokens:
+        body = tokens[tokens.index(":=") + 1:]
+        if not body:
+            return stmt + separator + "by" + tactic
+        if body == ["by"]:
+            return stmt + "\n  sorry\n"
         return stmt + "\n"
-    return stmt + " := by\n  sorry\n"
+    if "sorry" in tokens:
+        return stmt + "\n"
+    return stmt + separator + ":= by" + tactic
 
 
 _NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
@@ -245,6 +285,15 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
     ladder = res["ladder"] or {}
     bcs = res["breadcrumbs"]
 
+    def constants_ok(row):
+        flags = [source["forbidden_constants_ok"] for source in (row, ladder)
+                 if "forbidden_constants_ok" in source]
+        return all(flag is True for flag in flags) if flags else not item.get("forbidden_constants")
+
+    def solved_turn(row):
+        return row.get("solved") is True and row.get("error_class", "") == ""
+
+    t0_row = {}
     t0_ms = None
     t0_solved = False
     tier1_turns = []
@@ -253,8 +302,10 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
             continue
         if row.get("tier") == "t0":
             t0_ms = row.get("elapsed_ms", 0)
-            if row.get("solved"):
+            t0_row = row
+            if solved_turn(row) and constants_ok(row):
                 t0_solved = True
+                break
         elif row.get("tier") == "tier1":
             tier1_turns.append(row)
 
@@ -275,7 +326,7 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
             "check_ok": True,
             "certify_ok": True,
             "axioms": axioms,
-            "forbidden_constants_ok": True,
+            "forbidden_constants_ok": constants_ok(t0_row),
             "wall_ms": int(t0_ms or res["wall_ms"]),
             "prompt_tokens": 0,
             "completion_tokens": 0,
@@ -287,7 +338,7 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
     elif tier1_turns:
         for i, row in enumerate(tier1_turns, start=1):
             shot = int(row.get("turn") or i)
-            solved = bool(row.get("solved"))
+            clean = constants_ok(row)
             err_cls = str(row.get("error_class") or "")
             norm_err = str(row.get("normalized_error") or "")
             if err_cls:
@@ -301,6 +352,7 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
             for m in re.findall(r"proof_body:[a-z0-9_]+", err_cls + " " + norm_err):
                 pb_reasons[m] += 1
 
+            solved = solved_turn(row) and clean and not err_cls
             apply_failed = (
                 err_cls in {
                     "apply_failed", "empty_completion", "patch_apply_failed",
@@ -325,7 +377,7 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
                 "check_ok": check_ok,
                 "certify_ok": cert_ok,
                 "axioms": axioms,
-                "forbidden_constants_ok": True,
+                "forbidden_constants_ok": clean,
                 "wall_ms": elapsed,
                 "prompt_tokens": int(row.get("input_tokens") or 0),
                 "completion_tokens": int(row.get("output_tokens") or 0),
@@ -354,7 +406,7 @@ def extract_attempts(res: dict, args: argparse.Namespace) -> tuple[list[dict], d
             "check_ok": False,
             "certify_ok": False,
             "axioms": [],
-            "forbidden_constants_ok": True,
+            "forbidden_constants_ok": constants_ok({} if attempts else t0_row),
             "wall_ms": max(0, res["wall_ms"] - recorded_ms),
             "prompt_tokens": 0,
             "completion_tokens": 0,

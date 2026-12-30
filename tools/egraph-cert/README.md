@@ -141,3 +141,60 @@ whole domain, then replays all equations and both distinct goal values.
 The search tries at most 8,192 models per domain, with a budget of 200,000
 combined node, child and assumption visits per domain. A result of
 `{"status":"NO_WITNESS"}` leaves the equality undecided.
+
+## Minimum-cost acyclic extraction
+
+From `tools/`, run the following commands with an e-graph and a supplied
+nice tree decomposition of its incidence graph. Both modes accept stdin
+with `-spec -`. Only `solve` supports `-emit-lean`.
+
+```sh
+go run ./egraph-cert -mode extract -spec graph.json > extraction.json
+go run ./egraph-cert -mode verify-extract -spec extraction.json
+```
+
+A complete `graph.json` for one leaf node is shown below.
+
+```json
+{
+  "classes": ["R"],
+  "nodes": [{"id":"n","class":"R","children":[],"cost":"3/2"}],
+  "root": "R",
+  "td": {
+    "root": "b2",
+    "bags": [
+      {"id":"b0","kind":"leaf","bag":[],"children":[]},
+      {"id":"b1","kind":"intro","bag":["R"],"children":["b0"],"vertex":"R"},
+      {"id":"b2","kind":"intro","bag":["R","n"],"children":["b1"],"vertex":"n"}
+    ]
+  }
+}
+```
+
+Class and node IDs are unique nonempty strings in a shared namespace.
+Each node names its owning class and zero or more child classes. Costs are
+unsigned decimal digits or two such strings separated by `/` with a positive
+denominator. Arrays are required even when empty. Unknown fields and nulls
+are rejected.
+
+Bag IDs form a separate namespace. Bag children point down the rooted tree.
+Reading upward, a leaf is empty, an intro adds one vertex to its single
+child's bag, a forget removes one, and a join has two children with the
+same bag as the parent. Only intro and forget require `vertex`. The top bag
+contains the root class. Every node must co-occur with each incident class
+in some bag, and each vertex's occurrences must be connected.
+
+Extraction minimizes the exact sum over distinct selected nodes, charging
+shared nodes once. Bag-local reachability excludes cycles. The self-checked
+output embeds the problem and adds sorted `"selected_nodes":["n"]` and
+reduced `"total_cost":"3/2"` for this example. Verification checks the
+embedded problem, root and child coverage, global acyclicity by topological
+sort, and the exact sum. It prints `{"status":"verified"}` on success.
+Verification establishes feasibility and cost only. Compare the embedded
+problem with the intended input and rerun extraction to check optimality.
+
+Limits are 256 classes, 256 nodes, 4096 bags, eight vertices per bag,
+4096 bytes across node cost strings and 8208 bytes for a claimed total.
+Extraction allows 100,000 cumulative table entries and 2,000,000 join
+pairs. Invalid inputs, exceeded limits and infeasible extraction requests
+exit nonzero.

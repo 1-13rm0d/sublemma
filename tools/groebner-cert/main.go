@@ -33,6 +33,9 @@ func process(mode string, data []byte) (result object, err error) {
 	}
 	require(o["version"] == json.Number("1"), "invalid version")
 	require(o["field"] == "Q" || o["field"] == "F2", "invalid field")
+	if mode == "refute" {
+		return refute(o), nil
+	}
 	r := ring{n: unsigned(o["n"], maxVars), binary: o["field"] == "F2"}
 	if mode == "fglm" {
 		keys(o, "version", "field", "n", "from_order", "to_order", "F")
@@ -93,13 +96,26 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	mode := args[0]
 	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
-	spec := fs.String("in", "-", "JSON file or - for stdin")
 	var out string
-	if mode == "prove" || mode == "fglm" {
-		fs.StringVar(&out, "out", "", "new output file")
-	}
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
+	var spec *string
+	if strings.HasPrefix(mode, "-") {
+		fs = flag.NewFlagSet("refute", flag.ContinueOnError)
+		fs.StringVar(&mode, "mode", "", "refute")
+		spec = fs.String("spec", "-", "JSON file or - for stdin")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if mode != "refute" {
+			return errors.New("expected -mode refute")
+		}
+	} else {
+		spec = fs.String("in", "-", "JSON file or - for stdin")
+		if mode == "prove" || mode == "fglm" {
+			fs.StringVar(&out, "out", "", "new output file")
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected positional arguments")

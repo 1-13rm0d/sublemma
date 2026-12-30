@@ -79,3 +79,26 @@ entries during completion, 2,016 pairs, quotient dimension 64, one million
 term products and 20 million charged polynomial work units. Limits apply
 to intermediates too. Exhaustion or an infinite staircase yields an error
 and establishes no conclusion.
+
+## Refute ideal membership
+
+Run `groebner-cert -mode refute -spec FILE` or use `-spec -` for stdin.
+Required fields are `version` (1), `field` (`"Q"` or `"F2"`), `n_vars`
+(1–12) and `generators` (array of polynomials). Optional fields are
+`target` (one polynomial, default 1) and `max_bound` (integer 0–32,
+default 2). Use the version 1 term format above in descending lexicographic
+order, with exponent vectors of length `n_vars`. The zero polynomial is `[]`.
+
+```json
+{"version":1,"field":"Q","n_vars":1,"generators":[[{"exp":[1],"num":"1","den":"1"},{"exp":[0],"num":"1","den":"1"}]],"target":[{"exp":[1],"num":"1","den":"1"}]}
+```
+
+This returns `{"status":"REFUTED","witness":[-1],"target_value":"-1"}`.
+The witness is an array of integer coordinates in variable order. Every
+generator vanishes there. The rechecked nonzero target value is a reduced
+rational string, always `"1"` for an omitted target or over F2.
+
+F2 searches all bit vectors regardless of the bound. Q searches the integer
+box from −max_bound to max_bound in increasing sum of absolute coordinates,
+up to 4,096 points and 16,384 units (one per polynomial and term per point).
+`{"status":"NO_WITNESS"}` gives no membership guarantee.

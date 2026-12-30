@@ -112,3 +112,32 @@ Explanation follows the unique path through the lowest common ancestor.
 Congruence premises use strictly older edges, even for cyclic equations.
 The extractor memoizes ordered queries and emits dependencies first.
 Extraction cost depends on the paths visited and proof size.
+
+## Search for a countermodel
+
+Run `egraph-cert -mode refute -spec FILE` or use `-spec -` for stdin.
+Use the same strict solve input above with `nodes`, `assumptions` and
+`goal`, optionally including both `comm_ops` and `ac_ops`. Encode unary
+calls by application and longer calls by currying or flat AC nodes.
+
+```json
+{"nodes":[{"const":"a"},{"app":[0,0]}],"assumptions":[],"goal":[0,1]}
+```
+
+For example, modular addition separates this goal.
+
+```json
+{"status":"REFUTED","domain_size":2,"constants":{"a":1},"tables":{"app":[0,1,1,0]},"lhs_value":1,"rhs_value":0}
+```
+
+For domain size k (2 or 3), constants map names to integers in 0 through
+k−1. Each used operation has a row-major integer array of length k²
+indexed by k·left + right. Keys are `app`, `comm:i` and `ac:i` for
+zero-based operator indices i. Unused operations denote minimum. The
+`tables` field is omitted when no operation occurs. The tool checks symmetry
+for commutative and AC tables and associativity for AC tables over the
+whole domain, then replays all equations and both distinct goal values.
+
+The search tries at most 8,192 models per domain, with a budget of 200,000
+combined node, child and assumption visits per domain. A result of
+`{"status":"NO_WITNESS"}` leaves the equality undecided.

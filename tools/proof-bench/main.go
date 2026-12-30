@@ -36,6 +36,10 @@ func dispatch(args []string) error {
 	if len(args) > 0 {
 		f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		switch f.Name() {
+		case "stop":
+			return stop(f, args[1:])
+		case "telemetry":
+			return telemetry(f, args[1:])
 		case "seal", "check-leak":
 			return audit(f, args[1:])
 		case "score":
@@ -44,7 +48,7 @@ func dispatch(args []string) error {
 			return run(f, args[1:])
 		}
 	}
-	return errors.New("usage: proof-bench seal|check-leak|score|run [flags]")
+	return errors.New("usage: proof-bench seal|check-leak|score|run|stop|telemetry [flags]")
 }
 
 func parse(f *flag.FlagSet, args []string) error {

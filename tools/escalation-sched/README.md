@@ -4,6 +4,7 @@ Run from `tools/` with Go 1.24 or later. Each command writes one JSON result
 to stdout and reports errors on stderr with nonzero status.
 
 ```text
+go run ./escalation-sched d2 [--in FILE]
 go run ./escalation-sched weitzman [--in FILE]
 go run ./escalation-sched ucb [-in FILE]
 go run ./escalation-sched simulate [--in FILE]
@@ -142,3 +143,47 @@ In the Frontier #9 example, keep both rewards constant. After initialization
 every pull goes to the cheap arm. The final counts are (1, 90) with 0 Wh left.
 Against the all-cheap reward of 50, loss is 50 − (3/4 + 90 × 1/2) = 17/4.
 Cost-blind UCB1 pulls (9, 6), leaves 4 Wh unused and loses 161/4.
+
+## D2 proof and refutation policies
+
+```sh
+go run ./escalation-sched d2 --in - <<'JSON'
+{"p":"2/5","s":1,"q":"1/2","v_pos":10,"v_neg":0,"c_pos":5,"m":2,"b":0}
+JSON
+```
+
+Here abstaining earns 0, proving earns −1 and refuting then proving earns
+−3/2. The command compares all five policies, including abstention.
+
+Supply a truth prior `p` or a nonempty `priors` array, plus completeness
+`s` and refuter detection probability `q`. All probabilities lie in [0,1].
+Supply both nonnegative rewards `v_pos`, `v_neg` or a positive Dinkelbach
+yield `y_star` to set both rewards to its reciprocal. Supply `c_pos` for
+both prover costs or both `c_pos_t` and `c_pos_f`. Screening cost `m`
+and certification cost `c` default to zero. All costs are nonnegative.
+
+Proof success S, detection D and false alarm A are order invariant.
+D is disjoint from S and A. Conditional alarm rates `alpha_t` and
+`alpha_f` default to zero and `alpha_f + q <= 1`. Set either a constant
+unconditional `b` for the probability of A and proof failure, or its
+truth-conditional counterpart `beta_t` in `[max(0, alpha_t-s), min(alpha_t, 1-s)]`.
+Omitting both is allowed only when alpha_t is zero, giving beta_t zero.
+Every requested prior must satisfy the exact Fréchet bounds below.
+
+```text
+d = (1-p) q
+a = p alpha_t + (1-p) alpha_f
+b = p beta_t + (1-p) alpha_f     (unless supplied directly)
+p max(0, alpha_t-s) + (1-p) alpha_f <= b <= p min(alpha_t, 1-s) + (1-p) alpha_f
+
+abstain            0
+prove              P = p (s v_pos - c_pos_t) - (1-p) c_pos_f
+refute             R = d v_neg - m - c (d+a)
+refute_then_prove  R + P + d c_pos_f
+prove_then_refute  P + d v_neg - (1-p s) m - c (d+b)
+```
+
+The command scales endpoint utilities to one integer denominator once per
+input. Each result contains `p`, all five `utilities`, the first maximizing
+`policy` in the order above and `tied_policies` listing every maximizer
+(including a sole winner). Batch input returns a `results` array in input order.

@@ -88,10 +88,10 @@ func decode(data []byte, dst any) error {
 
 func run(args []string, in io.Reader) (any, error) {
 	if len(args) == 0 {
-		return nil, errors.New("expected weitzman, luby, simulate or ucb")
+		return nil, errors.New("expected weitzman, luby, simulate, ucb or d2")
 	}
 	mode := args[0]
-	if mode != "weitzman" && mode != "luby" && mode != "simulate" && mode != "ucb" {
+	if mode != "weitzman" && mode != "luby" && mode != "simulate" && mode != "ucb" && mode != "d2" {
 		return nil, errors.New("unknown command")
 	}
 	f := flag.NewFlagSet(mode, flag.ContinueOnError)
@@ -138,6 +138,13 @@ func run(args []string, in io.Reader) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if mode == "d2" {
+		var s d2Spec
+		if err := decode(data, &s); err != nil {
+			return nil, err
+		}
+		return s.evaluate()
 	}
 	if mode == "ucb" {
 		var s ucbSpec

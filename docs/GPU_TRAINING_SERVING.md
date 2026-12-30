@@ -46,6 +46,50 @@ already throttled this L4 to 1320–1389 MHz. Use Arm 3 without a clock lock.
   with NVML `max_sm_clock_mhz` and `mean_sm_clock_mhz` under active load.
   An idle L4 stays at 210 MHz (P8) until CUDA kernels run.
 
+## Wave 8 verified Phase 6 default
+
+Use **Qwen3-8B-FP8 on 1× L4** with unconstrained FP8 decoding, 16-token
+automatic prefix caching (APC), plain `ngram(5)` and `B=32`. Pair it with
+the #169 pre-decode Gittins-Index + Subgoal-EVSI scheduler in
+[`scripts/gpu/gittins_scheduler.py`](../scripts/gpu/gittins_scheduler.py).
+`run_gittins_waves` uses `escalation-sched d2` batch `priors` to skip
+abstentions, ranks by solve probability per estimated Wh and consults
+`proof-bench stop` from the second wave onward. The evaluator returns
+newly certified task IDs and incremental Wh for each zero-based wave.
+The current CLI selects a stop budget within the supplied curve, so the
+`gittins_stop_b <= current_wave_b` rule stops at the second wave if goals
+remain. Omit `shadow_yield` for the default threshold. The CLI requires a
+positive value when supplied.
+
+W2-T4a measured **1.3451 vs 0.7472 Certified Proofs/Wh (+80.01%)** against
+cost-blind PUCT (`K=4`). Total energy fell **44.4%** to 1.4869 Wh from
+2.6766 Wh at 92.43% APC. Both arms certified 2/64 with zero proofs lost.
+The frozen, length-stratified `warm_lsp` cohort used 32 repair and 32
+coldstart goals distributed round-robin across families, `max_tokens=512`
+and `enable_thinking=False`. The one-per-family elaboration smoke passed
+100% with zero `Unknown identifier` or stripped-definition rows.
+
+**NO-GO gates** remain in effect for the tested configurations.
+
+- Qwen3-30B-A3B-FP8 lost 80.19% and XGrammar lost 100% of Certified Proofs/Wh.
+  vLLM 0.36.0 + llguidance 1.7.6 with `structured_outputs.grammar` and
+  `ngram(5)` rejected drafted EOS token `[151645]` with HTTP 500. Keep
+  post-generation lexical checks and Lean `/check` preflight. T3b/c recorded
+  a Turn-2 APC gain of 10.03 pp (79.94% to 89.97%) with an immutable root
+  and diagnostic-only append. The formatter uses 64 UTF-8 bytes as a proxy
+  for 16 tokens. Actual token boundaries depend on the tokenizer.
+- The Re-Pair trie reduced tokens/GPU-Wh by 67.21% standalone and 1.17%
+  hybrid. The `-lgc` clamp with minimum-clock idle parking reduced Certified
+  Proofs/Wh by 3.91%.
+
+For a remote vLLM daemon or NVML sampler, use the launch pattern
+`ssh -n -T "$host" 'nohup command args </dev/null >/dev/null 2>&1 &'`.
+Replace `command args` with the foreground command. Closing all three
+streams lets SSH return immediately. Stop a managed server with
+`scripts/gpu/serve_vllm.sh stop --pid-file "$pid_file"`. On a dedicated
+host only, `ssh -n -T "$host" "pkill -f '[v]llm'"` avoids matching the
+remote shell's own command line.
+
 ## Before provisioning
 
 From the repository root on the operator machine, run this dependency-free

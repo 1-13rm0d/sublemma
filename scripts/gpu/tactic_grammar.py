@@ -64,7 +64,7 @@ def _names(values):
 # Scan comment boundaries even inside nested comments, where quotes and --
 # have no special significance. Keep newline tokens for tactic boundaries.
 _TOKEN = re.compile(
-    r'(?P<comment>/-|-/)|(?P<line>--[^\n]*)|(?P<space>[^\S\n]+)'
+    r'(?P<fence>```lean\b|```)|(?P<comment>/-|-/)|(?P<line>--[^\n]*)|(?P<space>[^\S\n]+)'
     r'|(?P<string>"(?:[^"\\]|\\.)*"|\'(?:[^\'\\\n]|\\.)\')'
     r"|(?P<inverse>⁻¹'?)|(?P<number>[0-9]+(?:\.[0-9]+)?)"
     rf'|(?P<name>{_NAME})|(?P<other>:=|=>|<;>|.)', re.DOTALL
@@ -201,7 +201,8 @@ def build_tactic_grammar(
     rules.update({
         "block": "ws* (word | symbol word?) (separator+ word)* separator*",
         "separator": "ws | symbol",
-        "word": "ident | number | string | " + _alternatives(["_", "λ", "''", "!", "?"]),
+        "projection": '"." ' + charset("[0-9]") + "+",
+        "word": "ident projection* | number | string | " + _alternatives(["_", "λ", "''", "!", "?"]),
         "ident": _alternatives(names),
         "number": charset("[0-9]") + '+ ("." ' + charset("[0-9]") + "+)?",
         "string": r'"\"" (' + charset(r'[^"\\\n]') + r' | "\\" ' + charset(r'[^\n]') + r')* "\""',
@@ -242,19 +243,22 @@ class ValidationResult:
 
 _PROJECTIONS = {"mp", "mpr", "left", "right", "fst", "snd", "val", "property", "symm", "trans"}
 _PATTERNS = {"rintro", "obtain", "choose"}
-_SINGLE = {"let", "set", "have", "suffices"}
+_SINGLE = {"let", "letI", "set", "have", "haveI", "suffices"}
 
 
 def _proof_tokens(text, errors):
-    fence = re.search(r"```lean\b", text)
+    think = re.match(r"\s*<think>.*?</think>", text, re.DOTALL)
+    if think:
+        text = text[think.end():]
+    # Scan both delimiters with Lean's comment and literal handling. Report
+    # lexical errors only on the extracted block, as for declaration wrappers.
+    fences = (m for m in _scan(text, []) if m.lastgroup == "fence")
+    fence = next((m for m in fences if m[0] == "```lean"), None)
     if fence:
-        text, close, _ = text[fence.end():].partition("```")
+        close = next(fences, None)
+        text = text[fence.end():close.start() if close else None]
         if not close:
             errors.append("unterminated Lean fence")
-    else:
-        think = re.match(r"\s*<think>.*?</think>", text, re.DOTALL)
-        if think:
-            text = text[think.end():]
     tokens = []
     start = 0
     depth = 0

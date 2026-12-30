@@ -333,8 +333,10 @@ def prepare_data(args, tok):
     return bins, pack_examples(val, args.max_seq_len, tok.pad_token_id)[0], metrics
 
 
-def write_json(path, data):
-    path.write_text(json.dumps(data, indent=2, allow_nan=False) + '\n', encoding='utf8')
+def write_json(path, data, mode="w"):
+    text = json.dumps(data, indent=2, allow_nan=False) + '\n'
+    with path.open(mode, encoding='utf8') as f:
+        f.write(text)
 
 
 def verify_export(directory):
@@ -353,6 +355,17 @@ def verify_export(directory):
     for name, expected in json.loads((directory / 'sha256sums.json').read_text()).items():
         if checksum(directory / name) != expected:
             raise IOError(f"SHA-256 mismatch for {name}")
+
+
+def supervised_weights(batch):
+    return batch['weights'][:, 1:][batch['labels'][:, 1:] != -100].float()
+
+
+def normalize_loss(weighted_sum, batch_weight, window_weight=None):
+    denominator = batch_weight if window_weight is None else window_weight
+    if not denominator > 0:
+        raise ValueError("Expected positive supervised weight")
+    return weighted_sum / denominator
 
 
 def run_torch_training(args):
@@ -402,8 +415,12 @@ def run_torch_training(args):
                 self.optimizer = torch.optim.AdamW(groups)
             return self.optimizer
 
+        def get_batch_samples(self, *args, **kwargs):
+            batches, _ = super().get_batch_samples(*args, **kwargs)
+            # Trainer passes this same denominator to each step in the window.
+            return batches, sum(supervised_weights(batch).sum() for batch in batches)
+
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-            # Normalize each microbatch by supervised weight, never raw item count.
             docs = inputs['doc_ids']
             pos = torch.arange(docs.size(1), device=docs.device)
             keep = allowed(docs[:, :, None], docs[:, None, :], pos[:, None], pos[None, :])
@@ -413,10 +430,10 @@ def run_torch_training(args):
                             attention_mask=mask[:, None], use_cache=False)
             targets = inputs['labels'][:, 1:]
             active = targets != -100
-            weights = inputs['weights'][:, 1:][active].float()
+            weights = supervised_weights(inputs)
             losses = torch.nn.functional.cross_entropy(
                 outputs.logits[:, :-1][active].float(), targets[active], reduction='none')
-            loss = (losses * weights).sum() / weights.sum()
+            loss = normalize_loss((losses * weights).sum(), weights.sum(), num_items_in_batch)
             return (loss, outputs) if return_outputs else loss
 
     targs = TrainingArguments(
@@ -447,7 +464,7 @@ def run_torch_training(args):
         eval_dataset=val_ds,
         data_collator=collate,
     )
-    trainer.model_accepts_loss_kwargs = False
+    trainer.model_accepts_loss_kwargs = True
     resume = args.resume_from_checkpoint
     if resume == "auto":
         ckpts = sorted(glob.glob(os.path.join(args.output_dir, "checkpoint-*")), key=os.path.getmtime)
@@ -602,7 +619,14 @@ def smoke_bpe_boundary():
 
 def run_synthetic_resume_smoke(out_dir):
     """Fast local CPU 2-step -> interrupt -> resume-to-step-4 checkpoint continuity test."""
-    os.makedirs(out_dir, exist_ok=True)
+    out = Path(out_dir)
+    if any(path.is_symlink() for path in (out, *out.parents)):
+        raise ValueError("Smoke output path must not contain symlinks")
+    if out.exists():
+        if not out.is_dir() or any(out.iterdir()):
+            raise ValueError("Smoke output must be a new or empty directory")
+    else:
+        out.mkdir(parents=True, exist_ok=False)
     # Deterministic toy linear model: y = w * x + b over 4 synthetic steps
     data = [(1.0, 3.0), (2.0, 5.0), (3.0, 7.0), (4.0, 9.0)]
     lr = 0.05
@@ -630,9 +654,9 @@ def run_synthetic_resume_smoke(out_dir):
         w, b, l = step_sgd(w, b, x, y)
         p1_losses.append(l)
     ckpt_dir = os.path.join(out_dir, "checkpoint-2")
-    os.makedirs(ckpt_dir, exist_ok=True)
+    os.makedirs(ckpt_dir, exist_ok=False)
     ckpt_path = os.path.join(ckpt_dir, "trainer_state.json")
-    with open(ckpt_path, "w") as f:
+    with open(ckpt_path, "x") as f:
         json.dump({"global_step": 2, "w": w, "b": b, "losses": p1_losses}, f)
 
     # Phase 2: reload checkpoint-2 and resume steps 3..4
@@ -645,8 +669,8 @@ def run_synthetic_resume_smoke(out_dir):
         w2, b2, l = step_sgd(w2, b2, x, y)
         losses2.append(l)
     ckpt4_dir = os.path.join(out_dir, "checkpoint-4")
-    os.makedirs(ckpt4_dir, exist_ok=True)
-    with open(os.path.join(ckpt4_dir, "trainer_state.json"), "w") as f:
+    os.makedirs(ckpt4_dir, exist_ok=False)
+    with open(os.path.join(ckpt4_dir, "trainer_state.json"), "x") as f:
         json.dump({"global_step": 4, "w": w2, "b": b2, "losses": losses2}, f)
 
     assert (w2, b2, losses2) == (rw, rb, ref_losses)
@@ -655,7 +679,7 @@ def run_synthetic_resume_smoke(out_dir):
     smoke_groups()
     smoke_bpe_boundary()
     stats.update(bpe_boundary_parity=True, celf_parity=True, loraplus_parity=True, packed_loss_parity=True)
-    write_json(Path(out_dir) / 'metrics.json', stats)
+    write_json(out / 'metrics.json', stats, mode='x')
     print(json.dumps({
         **stats,
         "smoke": "synthetic_resume_ok",

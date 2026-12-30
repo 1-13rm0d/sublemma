@@ -140,6 +140,23 @@ pid_identity() {
     stat -c '%d:%i:%h:%s' -- "$pid_file"
 }
 
+# comm may contain spaces, newlines and closing parentheses. The suffix
+# after its final ')' begins with field 3 (state).
+process_identity() {
+    local data
+    local -a fields
+    data=$(cat -- "/proc/$1/stat" 2>/dev/null) || return 1
+    read -r -a fields <<<"${data##*)}"
+    process_group=${fields[2]:-}
+    process_start=${fields[19]:-}
+    [[ $process_group =~ ^[0-9]+$ && $process_start =~ ^[0-9]+$ ]]
+}
+
+read_boot_id() {
+    read -r current_boot </proc/sys/kernel/random/boot_id || die "cannot read boot ID"
+    [[ $current_boot =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || die "invalid boot ID"
+}
+
 group_alive() {
     local error
     if error=$(LC_ALL=C kill -0 -- "-$pgid" 2>&1); then return 0; fi
@@ -155,26 +172,52 @@ wait_group() {
     done
 }
 
-if [[ $mode == stop ]]; then
+read_record() {
+    local LC_ALL=C record=
     [[ -f $pid_file && ! -L $pid_file ]] || die "expected regular PID file"
     identity=$(pid_identity) || die "cannot stat PID file"
-    # read -d '' detects NULs and retains trailing newlines. Bound corrupt input.
-    pgid=
-    if IFS= read -r -d '' -n 9 pgid <"$pid_file"; then die "invalid PID file"; fi
-    [[ $identity == *":1:${#pgid}" ]] || die "linked or incomplete PID file"
-    pgid=${pgid%$'\n'}
-    [[ $pgid =~ ^[1-9][0-9]{0,6}$ && $pgid -gt 1 && $pgid -le 4194304 ]] || die "invalid PGID"
+    if IFS= read -r -d '' -n 67 record <"$pid_file"; then die "invalid PID file"; fi
+    [[ $identity == *":1:${#record}" ]] || die "linked or incomplete PID file"
+    record=${record%$'\n'}
+    [[ $record =~ ^([1-9][0-9]{0,6})\ (0|[1-9][0-9]{0,19})\ ([0-9a-f-]{36})$ ]] || die "invalid PID record"
+    pgid=${BASH_REMATCH[1]}
+    start=${BASH_REMATCH[2]}
+    boot=${BASH_REMATCH[3]}
+    ((pgid > 1 && pgid <= 4194304)) || die "invalid PGID"
+    # Compare equal-width decimals lexically to avoid signed arithmetic overflow.
+    # shellcheck disable=SC2071
+    [[ ${#start} -lt 20 || $start < 18446744073709551616 ]] || die "invalid start time"
+    read_boot_id
+    [[ $boot == "$current_boot" ]] || die "boot ID mismatch"
+}
+
+signal_group() {
+    local expected="$identity $pgid $start $boot"
+    read_record
+    [[ "$identity $pgid $start $boot" == "$expected" ]] || die "PID file changed during stop"
+    group_alive || return 0
+    if process_identity "$pgid"; then
+        [[ $process_group == "$pgid" && $process_start == "$start" ]] || die "process identity mismatch"
+    elif [[ $1 != KILL || -e /proc/$pgid/stat ]]; then
+        group_alive || return 0
+        die "process identity mismatch"
+    fi
+    kill "-$1" -- "-$pgid" || ! group_alive || die "cannot signal group"
+}
+
+if [[ $mode == stop ]]; then
+    read_record
     if "$dry_run"; then
         printf 'kill -TERM -- -%s\n# after %ss if still alive: kill -KILL -- -%s\n' "$pgid" "$TIMEOUT" "$pgid"
         exit 0
     fi
     # A stale or misdirected PID file must never signal the caller's group.
-    read -r _ _ _ _ own_group _ </proc/self/stat
-    [[ $pgid != "$own_group" ]] || die "refusing to signal own process group"
+    process_identity self || die "cannot identify caller"
+    [[ $pgid != "$process_group" ]] || die "refusing to signal own process group"
     if group_alive; then
-        kill -TERM -- "-$pgid" || ! group_alive || die "cannot stop group"
+        signal_group TERM
         if ! wait_group "$budget"; then
-            kill -KILL -- "-$pgid" || ! group_alive || die "cannot kill group"
+            signal_group KILL
             interval=10
             wait_group 300 || die "group $pgid survived SIGKILL"
         fi
@@ -275,7 +318,7 @@ if "$dry_run"; then
     print_cmd "${cmd[@]}"
     if [[ -n $pid_file ]]; then printf ' </dev/null'; fi
     if [[ -n $log_file || -n $pid_file ]]; then printf ' >>%q 2>&1' "${log_file:-/dev/null}"; fi
-    if [[ -n $pid_file ]]; then printf ' &\nprintf "%%s\\n" "$!" >%q' "$pid_file"; fi
+    if [[ -n $pid_file ]]; then printf ' &\n# record PGID start_time boot_id in %q' "$pid_file"; fi
     printf '\n'
     exit 0
 fi
@@ -287,6 +330,7 @@ fi
 # Disable job control so setsid need not fork and $! remains the group leader.
 command -v vllm >/dev/null || die "vllm not found"
 set +m
+read_boot_id
 umask 077
 exec {log_fd}>>"${log_file:-/dev/null}"
 set -C
@@ -295,10 +339,11 @@ identity=$(pid_identity)
 "${cmd[@]}" </dev/null >&"$log_fd" 2>&1 {pid_fd}>&- &
 pgid=$!
 for ((attempt=0; attempt<100; attempt++)); do
-    if group_alive; then
-        if printf '%s\n' "$pgid" >&"$pid_fd" &&
-            [[ $(pid_identity) == "${identity%:*}:$((${#pgid} + 1))" ]] &&
-            [[ $(cat -- "$pid_file") == "$pgid" ]]; then
+    if process_identity "$pgid" && [[ $process_group == "$pgid" ]]; then
+        record="$pgid $process_start $current_boot"
+        if printf '%s\n' "$record" >&"$pid_fd" &&
+            [[ $(pid_identity) == "${identity%:*}:$((${#record} + 1))" ]] &&
+            [[ $(cat -- "$pid_file") == "$record" ]]; then
             exit 0
         fi
         break
@@ -306,8 +351,12 @@ for ((attempt=0; attempt<100; attempt++)); do
     kill -0 "$pgid" 2>/dev/null || break
     sleep 0.01
 done
-kill -KILL "$pgid" 2>/dev/null || true
-kill -KILL -- "-$pgid" 2>/dev/null || true
+if [[ -n ${record:-} ]] && process_identity "$pgid" &&
+    [[ "$process_group $process_start $current_boot" == "$record" ]]; then
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+else
+    kill -KILL "$pgid" 2>/dev/null || true
+fi
 wait "$pgid" || true
 if [[ $(pid_identity) == "${identity%:*}:"* ]]; then unlink -- "$pid_file"; fi
 die "could not start session or record PID"

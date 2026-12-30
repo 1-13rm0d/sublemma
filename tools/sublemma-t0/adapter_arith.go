@@ -58,19 +58,9 @@ func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
 	if !ok {
 		return nil, false
 	}
-	original := *stmt
-	if len(stmt.binders) > 0 {
-		var groups []string
-		for _, b := range stmt.binders {
-			groups = append(groups, collapseWS(b.raw))
-		}
-		original.rawType = "∀ " + strings.Join(groups, " ") + ", " + stmt.rawType
-		original.binders = nil
-		var err error
-		original.typeTokens, err = lexLeanTokens(original.rawType)
-		if err != nil {
-			return nil, false
-		}
+	original, ok := universallyClosed(stmt)
+	if !ok {
+		return nil, false
 	}
 	if !validArithLeanType(strings.ReplaceAll(original.rawType, ";", " ")) {
 		return nil, false

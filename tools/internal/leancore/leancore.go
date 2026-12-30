@@ -12,10 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/1-13rm0d/sublemma/tools/internal/leanlex"
 )
 
 const (
@@ -37,15 +40,85 @@ var localLeanRelPath = func() string {
 	return filepath.Join("build", "lean-4.35.0-rc2", "bin", name)
 }()
 
-var forbiddenOutputTokens = []string{
-	"sorryAx",
-	"declaration uses 'sorry'",
-	"Lean.ofReduceBool",
-	"Lean.trustCompiler",
+// Check source even when the caller doesn't request an axiom report.
+// A policy violation is never evidence of a failed Lean proof.
+func checkSource(source string) error {
+	return checkTokens(source, leanlex.Lex(source))
+}
+
+func checkTokens(source string, tokens []leanlex.Token) error {
+	option := false
+	for _, tok := range tokens {
+		switch tok.Kind {
+		case leanlex.TokenLineComment, leanlex.TokenBlockComment:
+			continue
+		case leanlex.TokenInterpString:
+			option = false
+			lit := source[tok.Start:tok.End]
+			// Leave unclosed strings to Lean so syntax errors count as rejections.
+			if holes, ok := leanlex.InterpHoleTokens(lit); ok {
+				if err := checkTokens(lit, holes); err != nil {
+					return err
+				}
+			}
+		case leanlex.TokenIdent:
+			parts := leanlex.SplitIdentSegments(source[tok.Start:tok.End])
+			for _, part := range parts {
+				switch part {
+				case "native_decide", "implemented_by", "extern":
+					return fmt.Errorf("lean source contains forbidden identifier %q", part)
+				case "warningAsError":
+					if option {
+						return errors.New("lean source overrides warningAsError")
+					}
+				}
+			}
+			option = parts[len(parts)-1] == "set_option"
+		default:
+			option = false
+		}
+	}
+	return nil
+}
+
+const diagnosticTag = `(\([^)\n]+\)|\[[^\]\n]+\])?`
+
+var (
+	leanError    = regexp.MustCompile(`(?m)^(.*:[0-9]+:[0-9]+: )?error` + diagnosticTag + `:\s*\S`)
+	sorryWarning = regexp.MustCompile("^(.*:[0-9]+:[0-9]+: )?warning" + diagnosticTag + ": declaration uses ('sorry'|`sorry`)$")
+	axiomReport  = regexp.MustCompile("^('.+'|`.+`) depends on axioms: (.*)$")
+)
+
+func checkDiagnostics(filename, output string) error {
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if sorryWarning.MatchString(line) {
+			return &KernelRejectionError{Filename: filename, Output: output, Token: "sorry"}
+		}
+		report := axiomReport.FindStringSubmatch(line)
+		if report == nil {
+			continue
+		}
+		list := report[2]
+		if !strings.HasPrefix(list, "[") || !strings.HasSuffix(list, "]") {
+			return fmt.Errorf("malformed lean axiom report: %s", line)
+		}
+		for name := range strings.SplitSeq(list[1:len(list)-1], ",") {
+			name = strings.TrimSpace(name)
+			switch name {
+			case "propext", "Classical.choice", "Quot.sound":
+			case "":
+				return fmt.Errorf("malformed lean axiom report: %s", line)
+			default:
+				return &KernelRejectionError{Filename: filename, Output: output, Token: name}
+			}
+		}
+	}
+	return nil
 }
 
 // KernelRejectionError indicates that Lean ran to completion and rejected the
-// input (exit status 1 with non-empty diagnostic output, or forbidden
+// input (exit status 1 with an error diagnostic, or forbidden
 // axiom/sorry output), as opposed to a timeout, cancellation, signal crash,
 // non-1 exit status, or exec/I/O failure.
 type KernelRejectionError struct {
@@ -219,6 +292,9 @@ func check(ctx context.Context, leanBin, filename, source string, output *string
 	if strings.TrimSpace(filename) == "" || filepath.Base(filename) != filename || !strings.HasSuffix(filename, ".lean") {
 		return false, fmt.Errorf("invalid lean filename %q: must be a bare *.lean name", filename)
 	}
+	if err := checkSource(source); err != nil {
+		return false, err
+	}
 	cwd, _ := os.Getwd()
 	bin, err := resolveLeanBin(leanBin, cwd)
 	if err != nil {
@@ -256,15 +332,13 @@ func check(ctx context.Context, leanBin, filename, source string, output *string
 			return true, fmt.Errorf("lean kernel check canceled for %s: %w\n%s", filename, ctx.Err(), outStr)
 		}
 		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(outStr) != "" {
+		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 && leanError.MatchString(outStr) {
 			return true, &KernelRejectionError{Filename: filename, Output: outStr, Err: runErr}
 		}
 		return true, fmt.Errorf("lean kernel check failed for %s: %w\n%s", filename, runErr, outStr)
 	}
-	for _, tok := range forbiddenOutputTokens {
-		if strings.Contains(outStr, tok) {
-			return true, &KernelRejectionError{Filename: filename, Output: outStr, Token: tok}
-		}
+	if err := checkDiagnostics(filename, outStr); err != nil {
+		return true, err
 	}
 	if output != nil {
 		*output = outStr

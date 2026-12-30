@@ -13,6 +13,24 @@ import tactic_grammar as tg
 
 
 class ScopeTests(unittest.TestCase):
+    def test_skip_invalid_premises(self):
+        quoted = "Batteries.Tactic.«command#help_Option___»"
+        extract = tg.extract_in_scope_identifiers
+        names = extract("", "", ["Nat.add_comm", quoted, "sorry"], skip_invalid=True)
+        self.assertTrue({"Nat.add_comm", "add_comm"} <= set(names))
+        self.assertFalse({quoted, "sorry"} & set(names))
+        with self.assertRaises(ValueError):
+            extract("", "", [quoted])
+        for invalid in ("Nat.add_comm", b"name", 42):
+            for skip in (True, False):
+                with self.assertRaises(ValueError):
+                    extract("", "", invalid, skip_invalid=skip)
+
+    def test_wave8_constrained_ngram_incompatibility(self):
+        for detail in ("vLLM 0.36.0", "llguidance 1.7.6", "ngram(5)",
+                       "structured_outputs.grammar", "EOS token [151645]", "HTTP 500"):
+            self.assertIn(detail, tg.CONSTRAINED_NGRAM_INCOMPATIBLE_STACK)
+
     def test_binders(self):
         header = """
         variable (R : Type) [inst : Ring R] [Group G] {a b : α} ⦃u : β⦄

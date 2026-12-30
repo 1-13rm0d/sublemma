@@ -11,6 +11,12 @@ import sqlite3
 from urllib.parse import quote
 
 
+# Wave 8: keep unconstrained ngram(5) with post-generation lexical and Lean /check preflight.
+CONSTRAINED_NGRAM_INCOMPATIBLE_STACK = (
+    "vLLM 0.36.0 + llguidance 1.7.6 + ngram(5) under structured_outputs.grammar "
+    "rejected drafted EOS token [151645] with HTTP 500"
+)
+
 FORBIDDEN_IDENTIFIERS = frozenset({"sorry", "admit", "sorryAx", "axiom"})
 CORE_TACTICS_AND_KEYWORDS = frozenset("""
 simp simp_all dsimp simpa rw rwa exact apply intro intros rintro rcases obtain
@@ -55,10 +61,17 @@ def validate_identifier(ident: str) -> str:
     return ident
 
 
-def _names(values):
-    if isinstance(values, (str, bytes)) or values is None:
+def _names(values, *, skip_invalid=False):
+    if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
         raise ValueError("Expected an iterable of identifiers")
-    return {validate_identifier(value) for value in values}
+    names = set()
+    for value in values:
+        try:
+            names.add(validate_identifier(value))
+        except ValueError:
+            if not skip_invalid:
+                raise
+    return names
 
 
 # Scan comment boundaries even inside nested comments, where quotes and --
@@ -110,10 +123,14 @@ def _binder_run(tokens, start):
 
 
 def extract_in_scope_identifiers(
-    header: str, theorem_stmt: str, retrieved_premises: Iterable[str] | None = None
+    header: str, theorem_stmt: str, retrieved_premises: Iterable[str] | None = None,
+    *, skip_invalid: bool = False,
 ) -> list[str]:
     names = set(CORE_TACTICS_AND_KEYWORDS)
-    premises = _names(() if retrieved_premises is None else retrieved_premises)
+    if type(skip_invalid) is not bool:
+        raise ValueError("expected boolean skip_invalid")
+    premises = _names(() if retrieved_premises is None else retrieved_premises,
+                      skip_invalid=skip_invalid)
     names.update(premises)
     tails = Counter(name.split(".")[-1] for name in premises)
     names.update(tail for tail, count in tails.items() if count == 1)

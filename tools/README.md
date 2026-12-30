@@ -17,6 +17,7 @@
 | [consolidate-scan](consolidate-scan/) | Go | Rank cross-problem Lean helper matches from catalog-export JSONL and separate existing library matches. |
 | [cube-packing-screen](cube-packing-screen/) | Go | Pair-hull packing certificate generator, verifier, positive-draw falsifier, and Lean 4 emitter for up to 6-bit subcube covers. |
 | [cyclotomic-square-sweep](cyclotomic-square-sweep/) | Go | Exhaustive modular QR sieve and exact `math/big` square check for cyclotomic polynomials `Φ_d(x)`. |
+| [disc-tree](disc-tree/) | Go | Persistent discrimination tree with branching rollback, unification candidates and standalone JSON replay. |
 | [egraph-cert](egraph-cert/) | Go | Proof-producing congruence closure for ground equalities with JSON replay and bare-`Init` Lean 4 output. |
 | [escalation-sched](escalation-sched/) | Go | Exact Weitzman inspection orders, Luby restart schedules, and policy expectations. |
 | [evolve-cex](evolve-cex/) | Rust | Evolutionary/tabu counterexample synthesizer with minimal-witness shrinking and bare-`Init` Lean 4 `decide +kernel` proof emission. |

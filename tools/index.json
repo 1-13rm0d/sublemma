@@ -167,6 +167,17 @@
       "invoke_template": "go run ./cyclotomic-square-sweep -d {d} -k {k}"
     },
     {
+      "name": "disc-tree",
+      "lang": "go",
+      "role": "utility",
+      "domain": "logic",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["discrimination tree", "unification", "backtracking", "persistent radix tree", "term indexing"],
+      "lean_constants": [],
+      "invoke_template": "go run ./disc-tree -mode run -spec {spec}"
+    },
+    {
       "name": "egraph-cert",
       "lang": "go",
       "role": "certifier",

@@ -172,3 +172,90 @@ Certified Proofs / Wh = certified tasks / total Wh
 
 Total Wh includes all three phases. Undefined energy ratios serialize as
 JSON null. Use `-json` for compact output.
+
+## Exact budget and energy analysis
+
+`stop` and `telemetry` accept a single JSON object per file (up to 256 MiB).
+Use `-` for stdin at most once. Keys are case sensitive. Unknown or duplicate
+keys, nulls and trailing data fail with exit 2. Rational inputs accept JSON
+numbers or quoted signed decimal integers, fractions with positive integer
+denominators, and decimals with optional exponent (digits on both sides
+of a decimal point, up to four exponent digits and 1024 characters overall).
+Rational results are reduced strings. Counts and budgets are JSON integers.
+
+### D4 stopping
+
+```sh
+./proof-bench-cli stop -in - <<'JSON'
+{"points":[
+  {"budget_b":1,"solves_s":1,"cost_wh":1},
+  {"budget_b":2,"solves_s":1,"cost_wh":2},
+  {"budget_b":4,"solves_s":7,"cost_wh":3}
+],"shadow_yield":"5/2"}
+JSON
+```
+
+Supply at least one point. Positive integer budgets B and positive costs C
+must each strictly increase. Solves S must be nonnegative. The optional
+`shadow_yield` must be positive. Input defaults to stdin.
+
+`best_yield_b` is the earliest budget maximizing S/C. Each entry in `steps`
+covers one adjacent pair from B to the next budget. Its `marginal_yield`
+is ΔS/ΔC and `improves_yield` means ΔS C > S ΔC at B. `monotone_hazard`
+means these successive marginal yields never increase.
+
+From each supplied budget B, `gittins_index` is the largest slope
+(S′−S)/(C′−C) to any later point. The `threshold` is the supplied shadow
+yield or S/C at B. Only strict improvement over the threshold sets
+`continue`. The first failure gives `gittins_stop_b`, defaulting to the
+last budget. In the example the first marginal yield is zero but the
+index is 3, so continuing through the plateau is worthwhile.
+
+### Synchronized node energy
+
+```sh
+./proof-bench-cli telemetry -trace treatment.json [-baseline baseline.json] [-json]
+```
+
+Each trace contains synchronized RAPL CPU and NVML GPU readings over
+one shared interval and an array of theorem outcomes. For example,
+
+```json
+{"samples":[
+  {"ts_ms":0,"rapl_cpu_watts":30,"nvml_gpu_watts":120,"phase":"generate","task_id":"a","wave_id":"w1"},
+  {"ts_ms":60000,"rapl_cpu_watts":10,"nvml_gpu_watts":80,"phase":"check"}
+],"outcomes":[{"task_id":"a","certified":true,"attempts":2,"first_win_ms":59000,"in_flight_after_win_ms":1000}]}
+```
+
+Require at least two strictly increasing nonnegative int64 timestamps
+and nonnegative watts for both devices. Sample `wave_id` and `task_id`
+are optional strings. Nonempty task tags must match outcomes. Each outcome
+requires a unique nonblank string `task_id`, boolean `certified` and
+nonnegative integer `attempts`. Optional timing fields shown above are
+nonnegative int64 milliseconds. Optional `theorem_wh` is nonnegative.
+
+For each device the trapezoidal contribution in Wh is
+(P_start + P_end) × Δms / 7,200,000. The starting sample owns the
+interval's phase and task. The example uses 2 Wh. The report includes
+`wall_ms`, `cpu_wh`, `gpu_wh` and `total_wh` overall and under `phases`
+for generate, check, certify, reject_retry and queue_idle. Node totals
+include untagged intervals. Outcomes give `tasks_total` and
+`certified_tasks`. Both `certified_proofs_per_wh` and
+`wh_per_certified_proof` return null for a zero denominator.
+Use `-json` for compact output.
+
+A baseline requires identical task sets. The treatment report gains a
+`paired` object with `discordant_gained`, `discordant_lost`,
+`certified_delta` and `mcnemar_p` (twice the smaller fair-binomial tail,
+capped at one). Its `certified_proofs_per_wh` compares baseline and
+treatment, reporting treatment minus baseline and that delta as a
+percentage of baseline. Undefined ratios and dependent values are null.
+
+Explicit theorem Wh takes precedence over the sum of tagged intervals.
+Only complete, nonempty pairs produce `paired_wh`. It reports mean and
+median treatment-minus-baseline Wh and counts of improved (negative),
+worsened (positive) and tied differences. The 95% paired percentile
+interval `mean_delta_wh_ci95` uses 2,000 resampled means, each drawing
+the original task count with replacement from sorted paired differences
+using Go PCG seeds (202, 1). Endpoints are nearest ranks 50 and 1950
+(one-based). All calculations use exact arithmetic.

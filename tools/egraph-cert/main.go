@@ -63,19 +63,23 @@ func (c certificate) lean() string {
 
 func run(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("egraph-cert", flag.ContinueOnError)
-	mode := fs.String("mode", "solve", "solve, refute or verify")
+	mode := fs.String("mode", "solve", "solve, refute, verify, extract or verify-extract")
 	spec := fs.String("spec", "-", "JSON file or - for stdin")
 	lean := fs.Bool("emit-lean", false, "emit a standalone Lean theorem for legacy solve inputs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	extraction := *mode == "extract" || *mode == "verify-extract"
 	verify := *mode == "verify"
-	if fs.NArg() != 0 || (!verify && *mode != "solve" && *mode != "refute") || (*mode != "solve" && *lean) {
-		return errors.New("expected -mode solve [-emit-lean] or -mode verify or -mode refute")
+	if fs.NArg() != 0 || (!extraction && !verify && *mode != "solve" && *mode != "refute") || (*mode != "solve" && *lean) {
+		return errors.New("expected -mode solve [-emit-lean] or -mode verify or -mode refute or -mode extract or -mode verify-extract")
 	}
 	data, _, _, err := safefile.ReadSpec(*spec, in, strictjson.DefaultMaxBytes)
 	if err != nil {
 		return err
+	}
+	if extraction {
+		return runExtraction(data, *mode == "verify-extract", out)
 	}
 	c, err := decode(data, verify)
 	if err != nil {

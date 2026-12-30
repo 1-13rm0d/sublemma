@@ -119,3 +119,22 @@ Exit 1 reports `MARGIN_VIOLATION` (including automatic precision above
 256), `NEGATIVE_DIAGONAL_PIVOT` or `NONZERO_OFFDIAG_WITH_ZERO_DIAG`.
 Failure leaves polynomial nonnegativity undecided. Exit 2 reports invalid
 input, I/O errors or failed internal identity checks on stderr.
+
+## Refute a Gram matrix
+
+Run `ldlt-sos-cert refute -spec FILE [-format json|text]` with a regular
+file or `-` for stdin. The sole field is `gram`, a symmetric square array
+of 1–256 rows of exact integer or fraction strings (positive denominators,
+up to 256 characters per entry). The 4 MiB input limit applies.
+
+```json
+{"gram":[["1","2"],["2","1"]]}
+```
+
+The default JSON output for this example is
+`{"ok":true,"status":"REFUTED","witness":["1","-2"],"quad_form":"-3"}`.
+The witness gives rational coordinates in input order. The tool recomputes
+the strictly negative quadratic form on the input matrix. A successful
+factorization gives `{"ok":true,"status":"PSD_CERTIFIED"}`, including
+singular PSD matrices. Text prints the same status and, when present, the
+vector and value. Both outcomes exit 0. Errors exit 2.

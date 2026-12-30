@@ -59,3 +59,27 @@ The [Lean module](../../lemmas/Sublemma/Algebra/SturmSign.lean) proves the
 root and sign results separately. Its chain condition uses the positive
 scaling identity at divisor zeros and a nonvanishing tail. The Go verifier
 checks the full primitive sequence. It does not invoke Lean.
+
+## Search for a negative value
+
+Use `sturm-cert -mode refute -spec FILE` or `-spec -` for stdin.
+Supply exactly version 1 and a nonempty array of rational strings in
+**ascending power order** (constant first). The zero polynomial is allowed.
+The optional two-string `interval` is closed, with lo ≤ hi. Omit it to
+search the real line.
+
+```json
+{"version":1,"poly":["0","-1","1"],"interval":["0","1"]}
+```
+
+This returns `{"status":"REFUTED","witness":"1/2","value":"-1/4"}`.
+Both numbers are reduced rational strings. The tool checks the point
+against the interval and evaluates the original coefficients by Horner's rule.
+It samples endpoints, a midpoint and integers, using a Cauchy bound for
+unbounded searches. Sturm root counts guide up to 256 bisections.
+
+Search uses at most 257 trimmed coefficients. For n trimmed coefficients,
+n times the total numerator and denominator bit lengths (including interval
+bounds) must be at most 65,536 for sampling and 8,192 for Sturm subdivision,
+which also requires degree ≤ 24. Exhaustion or no negative sample yields
+`{"status":"NO_WITNESS"}`. This gives no positivity guarantee.

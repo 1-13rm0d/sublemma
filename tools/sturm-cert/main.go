@@ -77,6 +77,9 @@ func decode(data []byte) (object, error) {
 }
 
 func solve(in object, mode string) (object, error) {
+	if mode == "refute" {
+		return refute(in)
+	}
 	if mode == "" {
 		mode, _ = in["mode"].(string)
 	}
@@ -170,7 +173,7 @@ func checkParents(path string) error {
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sturm-cert", flag.ContinueOnError)
 	spec := fs.String("spec", "-", "JSON input file or - for stdin")
-	mode := fs.String("mode", "", "positivity, isolate or verify")
+	mode := fs.String("mode", "", "positivity, isolate, refute or verify")
 	out := fs.String("out", "", "new output file (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return err

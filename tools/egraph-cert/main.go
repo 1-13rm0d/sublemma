@@ -63,15 +63,15 @@ func (c certificate) lean() string {
 
 func run(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("egraph-cert", flag.ContinueOnError)
-	mode := fs.String("mode", "solve", "solve or verify")
+	mode := fs.String("mode", "solve", "solve, refute or verify")
 	spec := fs.String("spec", "-", "JSON file or - for stdin")
 	lean := fs.Bool("emit-lean", false, "emit a standalone Lean theorem for legacy solve inputs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	verify := *mode == "verify"
-	if fs.NArg() != 0 || (!verify && *mode != "solve") || (verify && *lean) {
-		return errors.New("expected -mode solve [-emit-lean] or -mode verify")
+	if fs.NArg() != 0 || (!verify && *mode != "solve" && *mode != "refute") || (*mode != "solve" && *lean) {
+		return errors.New("expected -mode solve [-emit-lean] or -mode verify or -mode refute")
 	}
 	data, _, _, err := safefile.ReadSpec(*spec, in, strictjson.DefaultMaxBytes)
 	if err != nil {
@@ -84,6 +84,13 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	if !verify {
 		if err := c.problem.validate(); err != nil {
 			return err
+		}
+		if *mode == "refute" {
+			result, err := refute(c.problem)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(result)
 		}
 		if *lean && c.CommOps != nil {
 			return errors.New("-emit-lean supports legacy inputs only (omit comm_ops and ac_ops)")

@@ -12,6 +12,13 @@ import (
 )
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "refute" {
+		if err := runRefute(args[1:], stdin, stdout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		return 0
+	}
 	if len(args) > 0 && args[0] == "repair" {
 		return runRepair(args[1:], stdin, stdout, stderr)
 	}

@@ -201,6 +201,9 @@ func crossCheckBernstein(p, b []*big.Rat, l, width *big.Rat) error {
 
 // VerifyBernstein validates and verifies an exact-rational Bernstein positivity certificate.
 func VerifyBernstein(s Spec) (CertResult, error) {
+	if err := checkFields(s); err != nil {
+		return CertResult{}, err
+	}
 	if s.Scale != "" || s.Domain.Q != nil || s.Domain.R != nil || s.Domain.H != nil ||
 		s.HornerCoeffs != nil || s.Seed != "" || s.Terms != nil || s.Sense != "" ||
 		s.Strict || s.Target != "" || s.KDeg != 0 || s.MinKDeg != 0 || s.MaxDepth != 0 ||

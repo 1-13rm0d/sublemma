@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,29 +54,45 @@ type TermSpec struct {
 
 // Spec is the strict JSON input for interval-horner-cert.
 type Spec struct {
-	ID                string                     `json:"id,omitempty"`
-	Mode              string                     `json:"mode,omitempty"` // "" (horner/terms) or "bernstein_positivity"
-	Scale             string                     `json:"scale,omitempty"`
-	Domain            DomainSpec                 `json:"domain,omitzero"`
-	HornerCoeffs      []string                   `json:"horner_coeffs,omitempty"`
-	Seed              string                     `json:"seed,omitempty"`
-	Terms             []TermSpec                 `json:"terms,omitempty"`
-	Sense             string                     `json:"sense,omitempty"` // "ge" or "le"
-	Strict            bool                       `json:"strict,omitempty"`
-	Target            string                     `json:"target,omitempty"`
-	KDeg              int                        `json:"k_deg,omitempty"`
-	MinKDeg           int                        `json:"min_k_deg,omitempty"`
-	MaxDepth          int                        `json:"max_depth,omitempty"`
-	MaxLeaves         int                        `json:"max_leaves,omitempty"`
-	MaxLeavesPerChunk int                        `json:"max_leaves_per_chunk,omitempty"`
-	MaxChunksPerBand  int                        `json:"max_chunks_per_band,omitempty"`
-	Namespace         string                     `json:"namespace,omitempty"`
-	Theorem           string                     `json:"theorem,omitempty"`
-	Relation          string                     `json:"relation,omitempty"`
-	Degree            *int                       `json:"degree,omitempty"`
-	Coeffs            []string                   `json:"coeffs,omitempty"`
-	BernsteinDomain   *BernsteinDomainSpec       `json:"bernstein_domain,omitempty"`
-	Subintervals      []BernsteinSubintervalSpec `json:"subintervals,omitempty"`
+	TaylorDAG            []TaylorNode        `json:"taylor_dag,omitempty"`
+	TaylorDomain         map[string][]string `json:"taylor_domain,omitempty"`
+	TaylorOrder          *int                `json:"taylor_order,omitempty"`
+	TaylorCenterOrder    *int                `json:"taylor_center_order,omitempty"`
+	TaylorPolyCoeffs     []string            `json:"taylor_poly_coeffs,omitempty"`
+	TaylorCertificate    *TaylorCertNode     `json:"taylor_certificate,omitempty"`
+	MaxBoxes             *int                `json:"max_boxes,omitempty"`
+	PolyaNumVars         int                 `json:"polya_num_vars,omitempty"`
+	PolyaDegree          *int                `json:"polya_degree,omitempty"`
+	PolyaTerms           []PolyaTerm         `json:"polya_terms,omitempty"`
+	PolyaLambda          *string             `json:"polya_lambda,omitempty"`
+	PolyaElevationN      *int                `json:"polya_elevation_n,omitempty"`
+	PolyaMaxElevation    *int                `json:"polya_max_elevation,omitempty"`
+	PolyaElevatedTerms   []PolyaTerm         `json:"polya_elevated_terms,omitempty"`
+	PolyaBernsteinCoeffs []string            `json:"polya_bernstein_coeffs,omitempty"`
+	present              map[string]bool
+	ID                   string                     `json:"id,omitempty"`
+	Mode                 string                     `json:"mode,omitempty"`
+	Scale                string                     `json:"scale,omitempty"`
+	Domain               DomainSpec                 `json:"domain,omitzero"`
+	HornerCoeffs         []string                   `json:"horner_coeffs,omitempty"`
+	Seed                 string                     `json:"seed,omitempty"`
+	Terms                []TermSpec                 `json:"terms,omitempty"`
+	Sense                string                     `json:"sense,omitempty"` // "ge" or "le"
+	Strict               bool                       `json:"strict,omitempty"`
+	Target               string                     `json:"target,omitempty"`
+	KDeg                 int                        `json:"k_deg,omitempty"`
+	MinKDeg              int                        `json:"min_k_deg,omitempty"`
+	MaxDepth             int                        `json:"max_depth,omitempty"`
+	MaxLeaves            int                        `json:"max_leaves,omitempty"`
+	MaxLeavesPerChunk    int                        `json:"max_leaves_per_chunk,omitempty"`
+	MaxChunksPerBand     int                        `json:"max_chunks_per_band,omitempty"`
+	Namespace            string                     `json:"namespace,omitempty"`
+	Theorem              string                     `json:"theorem,omitempty"`
+	Relation             string                     `json:"relation,omitempty"`
+	Degree               *int                       `json:"degree,omitempty"`
+	Coeffs               []string                   `json:"coeffs,omitempty"`
+	BernsteinDomain      *BernsteinDomainSpec       `json:"bernstein_domain,omitempty"`
+	Subintervals         []BernsteinSubintervalSpec `json:"subintervals,omitempty"`
 }
 
 // IntInterval is a closed integer interval [Lo, Hi].
@@ -114,7 +132,8 @@ type ParsedSpec struct {
 
 func decodeSpec(r io.Reader) (Spec, error) {
 	var s Spec
-	err := strictjson.DecodeReader(r, &s, strictjson.Options{
+	var buf bytes.Buffer
+	err := strictjson.DecodeReader(io.TeeReader(r, &buf), &s, strictjson.Options{
 		MaxBytes:                maxSpecBytes,
 		MaxDepth:                maxSpecDepth,
 		DisallowUnknownFields:   true,
@@ -123,6 +142,14 @@ func decodeSpec(r io.Reader) (Spec, error) {
 	})
 	if err != nil {
 		return Spec{}, fmt.Errorf("invalid JSON spec: %w", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(buf.Bytes(), &fields); err != nil {
+		return Spec{}, err
+	}
+	s.present = make(map[string]bool, len(fields))
+	for k := range fields {
+		s.present[k] = true
 	}
 	return s, nil
 }
@@ -172,6 +199,9 @@ var reservedLeanIdent = map[string]bool{
 }
 
 func validateSpec(s Spec) (*ParsedSpec, error) {
+	if err := checkFields(s); err != nil {
+		return nil, err
+	}
 	if s.Mode != "" {
 		return nil, fmt.Errorf("unsupported mode %q for horner/terms certification", s.Mode)
 	}

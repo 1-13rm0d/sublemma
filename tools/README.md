@@ -24,6 +24,7 @@
 | [exact-algebra](exact-algebra/) | Go | Exact rational/integer determinant, rank/kernel witness, matrix identity, polynomial identity, and scalar comparison certifier with Mathlib Lean 4 emission. |
 | [farkas-cert](farkas-cert/) | Go | Exact rational (`math/big.Rat`) verifier and standalone Lean 4 emitter for Farkas infeasibility and LP bounds (Mathlib), plus primal-dual optimality and integral dual witnesses with optional conic support reduction (bare Init). |
 | [finite-enum](finite-enum/) | Go | Bounded exact finite-domain quantifier enumeration, witness/counterexample search, block-design incidence verification, and Lean 4 Core `decide +kernel` emission. |
+| [flatness-cert](flatness-cert/) | Go | Verify integer infeasibility trees by unimodular slicing and Farkas certificates. |
 | [fourier-cert](fourier-cert/) | Go | Exact cyclotomic (`Q[zeta_m]`) finite abelian group Fourier/Walsh-Hadamard Parseval, convolution, coset restriction, and `F_3^n` cap-set certifier with bare-`Init` Lean 4 emission. |
 | [gf2-rabin-cert](gf2-rabin-cert/) | Go | Generate and verify Rabin irreducibility certificates for monic polynomials over GF(2) and optionally emit Lean 4 Core proofs. |
 | [groebner-cert](groebner-cert/) | Go | Certify ideal membership, non-membership and Boolean SAT or UNSAT over exact fields and convert Gröbner bases with FGLM. |
@@ -35,6 +36,7 @@
 | [orbit-cert](orbit-cert/) | Go | Replay integer orbits and certify first hits, cycles, and modular sieve results. |
 | [pell-cert](pell-cert/) | Go | Størmer–Lehmer gap-1 `S`-smooth pair completeness certifier via exact Pell fundamental units and bare-`Init` Lean 4 proof emission. |
 | [physics-cert-pack](physics-cert-pack/) | Go | Deterministic packager for certified computational-physics evidence bundles (`run.py`, `claim.json`, `README.md`). |
+| [pit-frag-cert](pit-frag-cert/) | Go | Check polynomial evaluations over extension fields and sparse rational hitting sets. |
 | [premise-search](premise-search/) | Go | Deterministic zero-ML hybrid BM25 + Lean constant overlap premise and template retriever over `catalog-export` JSONL. |
 | [presburger-cert](presburger-cert/) | Go | Solve integer linear conjunctions and verify Presburger models or refutation trees. |
 | [prime-bound-cert](prime-bound-cert/) | Go | Verify primality certificates and prime bounds, select witnesses, and emit Lean proofs for supported modes. |
@@ -51,7 +53,9 @@
 | [sturm-cert](sturm-cert/) | Go | Isolate distinct real roots and certify strict interval positivity using exact Sturm sequences. |
 | [sublemma-t0](sublemma-t0/) | Go | Audit a statement, route deterministic tools and verify Lean proofs or counterexamples. |
 | [tactic-mine](tactic-mine/) | Go and Lean | Extract and validate deduplicated Lean tactic transitions with an optional proof-bench contamination check. |
+| [treecp-res-cert](treecp-res-cert/) | Go | Verify tree-like Cutting Planes refutations with exact floor division. |
 | [unify-cert](unify-cert/) | Go | Solve first-order and Miller pattern equations and verify unification certificates. |
+| [vsids-drat-cert](vsids-drat-cert/) | Go | Verify DRAT refutations and audit extension variables. |
 
 [The routing index](index.json) lists these tools in the same order. Update both
 when adding a tool and run `go test ./internal/toolindex`. Invocation templates

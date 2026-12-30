@@ -528,6 +528,17 @@
       "keywords": ["tactic", "InfoTree", "proof transitions"],
       "lean_constants": [],
       "invoke_template": "go run ./tactic-mine validate -in {file} -json"
+    },
+    {
+      "name": "unify-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "logic",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["unification", "Miller patterns", "first-order terms", "most general unifier"],
+      "lean_constants": [],
+      "invoke_template": "go run ./unify-cert -mode solve -spec {spec}"
     }
   ]
 }

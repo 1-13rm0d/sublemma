@@ -15,7 +15,7 @@ QUERY = ["--query-gpu=memory.used", "--format=csv,noheader,nounits"]
 
 class ServeTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        tmp = tempfile.TemporaryDirectory(dir=SCRIPT.parent)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.pid = self.root / "server.pid"
@@ -36,11 +36,16 @@ class ServeTests(unittest.TestCase):
 
     def test_serve(self):
         default = self.invoke("--model-dir", "my model/", "--dry-run")
+        self.assertEqual(default, self.invoke("--model-dir", "my model/", "--preset", "arm3",
+                                              "--dry-run", PRESET="bf16-baseline"))
         self.assertEqual(shlex.split(default), [
             "vllm", "serve", "my model/", "--dtype", "bfloat16", "--served-model-name",
             "my model", "--host", "127.0.0.1", "--port", "8081",
+            "--quantization", "fp8", "--enable-prefix-caching", "--speculative-config",
+            '{"method":"ngram","num_speculative_tokens":5}', "--max-model-len=4096",
+            "--gpu-memory-utilization=0.9", "--max-num-seqs=32",
         ])
-        options = dict(MODEL_DIR="model", SERVED_MODEL_NAME="repair", HOST="localhost",
+        options = dict(PRESET="bf16-baseline", MODEL_DIR="model", SERVED_MODEL_NAME="repair", HOST="localhost",
                        PORT="65535", MAX_MODEL_LEN="4096", GPU_MEMORY_UTILIZATION="0.9",
                        MAX_NUM_SEQS="8", PID_FILE=str(self.pid), LOG_FILE=str(self.log))
         flags = [arg for k, v in options.items() for arg in ("--" + k.lower().replace("_", "-"), v)]
@@ -56,6 +61,55 @@ class ServeTests(unittest.TestCase):
         self.assertFalse(self.pid.exists() or self.log.exists())
         self.executable(self.root / "vllm", 'echo "$1"')
         self.assertEqual(self.invoke("--model-dir", "."), "serve\n")
+
+    def test_presets_and_overrides(self):
+        def args(*flags, **env):
+            return shlex.split(self.invoke("--dry-run", *flags, MODEL_DIR="m", **env))
+
+        base = ["vllm", "serve", "m", "--dtype", "bfloat16", "--served-model-name",
+                "m", "--host", "127.0.0.1", "--port", "8081"]
+        self.assertEqual(args(PRESET="bf16-baseline"), base)
+        limits = ["--max-model-len=4096", "--gpu-memory-utilization=0.9", "--max-num-seqs=32"]
+        for value in ("0", "false", "no", "off"):
+            self.assertEqual(args(ENABLE_PREFIX_CACHING=value, QUANTIZATION="none",
+                                  SPECULATIVE_CONFIG="none"), base + limits)
+        for value in ("1", "true", "yes", "on"):
+            self.assertEqual(args("--preset", "bf16-baseline", ENABLE_PREFIX_CACHING=value),
+                             base + ["--enable-prefix-caching"])
+        self.assertEqual(args("--no-prefix-caching", "--quantization", "none",
+                              "--speculative-config", "none", "--max-num-seqs", "7",
+                              ENABLE_PREFIX_CACHING="yes", QUANTIZATION="awq", MAX_NUM_SEQS="9",
+                              SPECULATIVE_CONFIG='{"method":"ngram"}'),
+                         base + limits[:2] + ["--max-num-seqs=7"])
+        config = '{"key": "a b $(touch marker)"}'
+        for quant in ("fp8", "awq", "gptq", "bitsandbytes", "fp8_marlin", "awq_marlin", "gptq_marlin"):
+            expected = base + ["--quantization", quant, "--enable-prefix-caching",
+                               "--speculative-config", config, "--max-num-seqs=999999999"]
+            env = dict(PRESET="bf16-baseline", MAX_NUM_SEQS="999999999")
+            self.assertEqual(args("--enable-prefix-caching", "--quantization", quant,
+                                  "--speculative-config", config, ENABLE_PREFIX_CACHING="off",
+                                  QUANTIZATION="none", SPECULATIVE_CONFIG="none", **env), expected)
+            self.assertEqual(args(ENABLE_PREFIX_CACHING="on", QUANTIZATION=quant,
+                                  SPECULATIVE_CONFIG=config, **env), expected)
+        self.assertFalse((self.root / "marker").exists())
+
+    def test_invalid_options(self):
+        cases = {
+            "PRESET": ["", "arm2", "ARM3"],
+            "QUANTIZATION": ["", "fp16", "fp8 --other", "-x"],
+            "SPECULATIVE_CONFIG": ["", "-1", "x", "[]", "{}", "null", "true", '"abc"', "5",
+                                   '{"x":1} junk', '{"x":NaN}', '{"x":Infinity}', '{"x":1,"x":2}',
+                                   r'{"a":["\u0000"]}', r'{"\u0000":1}'],
+            "MAX_NUM_SEQS": ["", "0", "01", "-1", "1.1", "1000000000", "3 "],
+            "ENABLE_PREFIX_CACHING": ["", "2", "maybe", "true "],
+        }
+        for key, values in cases.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.invoke("--dry-run", MODEL_DIR="m", ok=False, **{key: value})
+                    if key != "ENABLE_PREFIX_CACHING":
+                        flag = "--" + key.lower().replace("_", "-")
+                        self.invoke("--dry-run", flag, value, MODEL_DIR="m", ok=False)
 
     def test_bad_serve(self):
         self.invoke("--dry-run", ok=False)

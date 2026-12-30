@@ -10,6 +10,12 @@ Usage: serve_vllm.sh --model-dir DIR [options]
   --served-model-name NAME  SERVED_MODEL_NAME (default model directory name)
   --host HOST               HOST (default 127.0.0.1)
   --port PORT               PORT (default 8081)
+  --preset NAME             PRESET (arm3 default, or bf16-baseline)
+  --enable-prefix-caching | --no-prefix-caching
+                            ENABLE_PREFIX_CACHING (1/true/yes/on or 0/false/no/off)
+  --quantization NAME       QUANTIZATION (none, fp8, awq, gptq, bitsandbytes,
+                            fp8_marlin, awq_marlin, gptq_marlin)
+  --speculative-config JSON SPECULATIVE_CONFIG (non-empty JSON object or none)
   --max-model-len N         MAX_MODEL_LEN
   --gpu-memory-utilization FRACTION  GPU_MEMORY_UTILIZATION
   --max-num-seqs N          MAX_NUM_SEQS
@@ -21,7 +27,9 @@ Usage: serve_vllm.sh --model-dir DIR [options]
   --max-mib N               Allow at most N MiB used per GPU (default 0)
   --dry-run                 Print commands without executing them
   --help                    Show this help
-Use workers=8 with plain OpenAI /v1/chat/completions for continuous batching.
+CLI overrides environment, then preset defaults. Arm 3 uses workers=32 for
+evaluation, FP8, prefix caching, ngram(5), length 4096, memory 0.9 and 32
+sequences. bf16-baseline leaves these vLLM options unset (workers=8).
 HELP
 }
 
@@ -43,6 +51,9 @@ while (($#)); do
         --dry-run) dry_run=true; shift; continue ;;
     esac
     case "$mode:$1" in
+        serve:--enable-prefix-caching) ENABLE_PREFIX_CACHING=1; shift ;;
+        serve:--no-prefix-caching) ENABLE_PREFIX_CACHING=0; shift ;;
+        serve:--preset|serve:--quantization|serve:--speculative-config|\
         serve:--model-dir|serve:--served-model-name|serve:--host|serve:--port|\
         serve:--max-model-len|serve:--gpu-memory-utilization|serve:--max-num-seqs|\
         serve:--log-file|serve:--pid-file|stop:--pid-file|stop:--timeout|\
@@ -185,14 +196,73 @@ port=${PORT:-8081}
 [[ -n $name && $name != -* && $host != -* ]] || die "invalid served name or host"
 [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || die "invalid port"
 cmd=(vllm serve "$MODEL_DIR" --dtype bfloat16 --served-model-name "$name" --host "$host" --port "$port")
-if [[ -n ${MAX_MODEL_LEN:-} ]]; then cmd+=(--max-model-len="$MAX_MODEL_LEN"); fi
-if [[ -n ${GPU_MEMORY_UTILIZATION:-} ]]; then cmd+=(--gpu-memory-utilization="$GPU_MEMORY_UTILIZATION"); fi
-if [[ -n ${MAX_NUM_SEQS:-} ]]; then cmd+=(--max-num-seqs="$MAX_NUM_SEQS"); fi
-for count in "${MAX_MODEL_LEN:-}" "${MAX_NUM_SEQS:-}"; do
-    [[ -z $count || $count =~ ^[1-9][0-9]{0,8}$ ]] || die "invalid model length or sequence count"
-done
+case ${PRESET-arm3} in
+    arm3)
+        : "${QUANTIZATION=fp8}" "${ENABLE_PREFIX_CACHING=1}"
+        : "${MAX_MODEL_LEN:=4096}" "${GPU_MEMORY_UTILIZATION:=0.9}" "${MAX_NUM_SEQS=32}"
+        if [[ ! -v SPECULATIVE_CONFIG ]]; then
+            SPECULATIVE_CONFIG='{"method":"ngram","num_speculative_tokens":5}'
+        fi ;;
+    bf16-baseline) : "${QUANTIZATION=none}" "${ENABLE_PREFIX_CACHING=0}" "${SPECULATIVE_CONFIG=none}" ;;
+    *) die "invalid preset" ;;
+esac
+case $QUANTIZATION in
+    none) ;;
+    fp8|awq|gptq|bitsandbytes|fp8_marlin|awq_marlin|gptq_marlin)
+        cmd+=(--quantization "$QUANTIZATION") ;;
+    *) die "invalid quantization" ;;
+esac
+case $ENABLE_PREFIX_CACHING in
+    1|true|yes|on) cmd+=(--enable-prefix-caching) ;;
+    0|false|no|off) ;;
+    *) die "invalid ENABLE_PREFIX_CACHING" ;;
+esac
+if [[ $SPECULATIVE_CONFIG != none ]]; then
+    python3 -I -c '
+import json, sys
+
+def reject(value):
+    raise ValueError(value)
+
+def string(value):
+    if "\x00" in value:
+        raise ValueError
+    return value
+
+def obj(pairs):
+    result = {string(k): v for k, v in pairs}
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+def check(value):
+    if isinstance(value, str):
+        string(value)
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            check(item)
+
+try:
+    config = json.loads(sys.argv[1], parse_constant=reject, object_pairs_hook=obj)
+    check(config)
+    if not isinstance(config, dict) or not config:
+        raise ValueError
+except (ValueError, RecursionError):
+    sys.exit(1)
+' "$SPECULATIVE_CONFIG" || die "invalid speculative config"
+    cmd+=(--speculative-config "$SPECULATIVE_CONFIG")
+fi
+if [[ -n ${MAX_MODEL_LEN:-} ]]; then
+    [[ $MAX_MODEL_LEN =~ ^[1-9][0-9]{0,8}$ ]] || die "invalid model length"
+    cmd+=(--max-model-len="$MAX_MODEL_LEN")
+fi
 if [[ -n ${GPU_MEMORY_UTILIZATION:-} ]]; then
     [[ $GPU_MEMORY_UTILIZATION =~ ^(1(\.0+)?|0?\.[0-9]*[1-9][0-9]*)$ ]] || die "invalid GPU memory utilization"
+    cmd+=(--gpu-memory-utilization="$GPU_MEMORY_UTILIZATION")
+fi
+if [[ -v MAX_NUM_SEQS ]]; then
+    [[ $MAX_NUM_SEQS =~ ^[1-9][0-9]{0,8}$ ]] || die "invalid sequence count"
+    cmd+=(--max-num-seqs="$MAX_NUM_SEQS")
 fi
 log_file=${LOG_FILE:-}
 [[ $log_file != -* ]] || die "invalid LOG_FILE"

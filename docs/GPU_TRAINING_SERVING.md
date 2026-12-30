@@ -8,7 +8,7 @@ after exporting the results, including on failed runs.
 
 The comparison recorded in #138 used a mutex around `transformers.generate()`
 (~12 tok/s) as the baseline. vLLM can batch pending requests while other
-sequences decode. Start with **workers=8** to keep requests in flight.
+sequences decode. The historical baseline used **workers=8**.
 
 | Metric | Mutex | vLLM | Change |
 | --- | ---: | ---: | ---: |
@@ -19,6 +19,32 @@ sequences decode. Start with **workers=8** to keep requests in flight.
 These are historical results. The evaluator estimates Wh from elapsed times
 and configured watts. Concurrent task times overlap, so compare slice wall
 time separately.
+
+## Exp 2 serving results (#158)
+
+The benchmark used `lora-v3-rloo-1.5b/merged-bf16` on a Standard L4 with
+vLLM 0.36.0 and 200 goals × K=4 in interleaved blocks. Each row adds to
+the previous configuration. APC means automatic prefix caching.
+
+| Arm | Change | Applies/Wh | vs. Arm 0 | Wh | tok/s | Wall time | apply@1 | Observation |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | BF16, w=8, no APC | 66.85 | 1× | 9.963 | 477.5 | 499.29 s | 81.5% | Baseline |
+| 1 | +APC, w=32 | 215.54 | 3.22× | — | — | — | — | 75.7% APC hit |
+| 2 | +FP8 | 279.87 | 4.19× | — | — | — | — | — |
+| 3 | +`ngram(5)` | **472.17** | **7.06×** | 1.398 | 3,397.8 | 70.88 s | 82.5% | 61.3% n-gram acceptance, -86.0% Wh |
+| 4 | `nvidia-smi -lgc` at 60/70/80% | — | — | — | — | — | — | After matching cache warmth, +3.6–5.2% over Arm 3 at 60% |
+
+Arm 4 was a **NO-GO** against the +15% threshold. The 72 W TDP limit
+already throttled this L4 to 1320–1389 MHz. Use Arm 3 without a clock lock.
+
+- **Cache-warmth parity.** For APC/KV cache A/B tests, restart the server
+  or flush the KV cache per arm, or run the same explicit warmup pass.
+  Require the analyzer to assert matched `prefix_cache_hit_pct` across
+  cache-enabled arms. The `arm4_70` hit rate of 96.9% versus 75.7% produced
+  a false GO.
+- **Active-load clock verification.** Verify `nvidia-smi -lgc` enforcement
+  with NVML `max_sm_clock_mhz` and `mean_sm_clock_mhz` under active load.
+  An idle L4 stays at 210 MHz (P8) until CUDA kernels run.
 
 ## Before provisioning
 
@@ -58,8 +84,18 @@ pointing to the local InfoTree file. Use an authenticated gcloud CLI and
 check L4 quota and image availability in the selected zone.
 
 ```bash
+# Optional ordered capacity fallback
+# export GCP_ZONES=us-central1-a,us-central1-b,us-central1-c
 scripts/gpu/bootstrap_gpu_vm.sh --provision --dry-run
 scripts/gpu/bootstrap_gpu_vm.sh --provision
+```
+
+A nonempty `GCP_ZONES` overrides `GCP_ZONE`. Dry run prints every candidate.
+Only capacity failures advance to the next zone. For example, quota or
+permission errors stop provisioning. Confirm creation succeeded and export
+`GCP_ZONE` with the actual zone shown by gcloud before SSH, copies or teardown.
+
+```bash
 gpu=("$VM_NAME" --project="$GCP_PROJECT" --zone="$GCP_ZONE")
 gcloud compute ssh "${gpu[@]}" --command='mkdir -p scripts/gpu data'
 gcloud compute scp --project="$GCP_PROJECT" --zone="$GCP_ZONE" \
@@ -121,8 +157,22 @@ forwarded SSH session.
 deactivate
 source "$HOME/.venvs/serve/bin/activate"
 scripts/gpu/serve_vllm.sh --model-dir run/merged-bf16 --served-model-name repair \
-  --max-model-len 4096 --gpu-memory-utilization 0.9 --max-num-seqs 8
+  --preset arm3
 ```
+
+Arm 3 is the default. It sets BF16 dtype, FP8 quantization, APC, five
+n-gram speculative tokens, model length 4096, GPU memory utilization 0.9
+and 32 sequences. Evaluate with **workers=32**. For baseline debugging,
+start this alternative server with serving overrides unset and use workers=8.
+
+```bash
+scripts/gpu/serve_vllm.sh --model-dir run/merged-bf16 --served-model-name repair \
+  --preset bf16-baseline
+```
+
+The baseline leaves the optimization flags and all three limits to vLLM.
+Check the server's effective APC setting before reproducing Arm 0.
+Explicit flags override environment variables, which override preset defaults.
 
 ### Switching between serving and training
 
@@ -133,7 +183,7 @@ foreground command above. In #141, stopping only the wrapper PID left
 ```bash
 serve=scripts/gpu/serve_vllm.sh
 "$serve" --model-dir run/merged-bf16 --served-model-name repair \
-  --max-model-len 4096 --gpu-memory-utilization 0.9 --max-num-seqs 8 \
+  --preset arm3 \
   --pid-file run/vllm.pid --log-file run/vllm.log
 # Wait for readiness, then collect rollouts before running these checks.
 "$serve" stop --pid-file run/vllm.pid --timeout 30 --poll-interval 1 &&
@@ -148,7 +198,7 @@ The second check requires every GPU to report zero MiB by default.
 
 ## Evaluate locally
 
-Use plain OpenAI `/v1/chat/completions` with BF16 serving and no vLLM-only
+Use plain OpenAI `/v1/chat/completions` with Arm 3 serving and no vLLM-only
 client extensions. Have `p1-lean-ladder`, `sublemma-t0` and `proof-bench` on
 PATH or set `LADDER_BIN`, `T0_BIN` and `PROOF_BENCH_BIN`. Prepare
 `tools/index.json`, the Lean worker on localhost port 8787 and premise
@@ -156,7 +206,7 @@ servers for Lean 4.35 and 4.33 on 8788 and 8789 respectively.
 
 ```bash
 python3 scripts/gpu/rescore_eval.py --model-name repair --out-dir "build/eval-${VM_NAME}" \
-  --tier1-url http://127.0.0.1:8081/v1/chat/completions --workers 8 \
+  --tier1-url http://127.0.0.1:8081/v1/chat/completions --workers 32 \
   --premise-url-435 http://127.0.0.1:8788 --premise-url-433 http://127.0.0.1:8789 \
   --tier1-max-tokens 512 --tier1-timeout 180s --tier1-max-samples 4 \
   --tier1-temp-schedule 0.0,0.6,0.85,1.0 --t0-budget 30s

@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"math/bits"
 	"regexp"
+
+	"github.com/1-13rm0d/sublemma/tools/internal/ratinterval"
 )
 
 type strRat struct{ rat }
@@ -70,11 +71,12 @@ func replayUCB(s ucbSpec, maxBits int) (any, error) {
 		return nil, errors.New("budget_wh cannot fund initialization")
 	}
 
+	cache := ratinterval.NewLnCache()
 	for step := 0; ; step++ {
 		i := step
 		if step >= len(arms) {
 			var err error
-			i, err = selectUCB(states, step+1, maxBits)
+			i, err = selectUCBWithCache(states, step+1, maxBits, cache)
 			if err != nil {
 				return nil, err
 			}
@@ -104,13 +106,21 @@ func replayUCB(s ucbSpec, maxBits int) (any, error) {
 type ucbIndex struct{ a, d, lo, hi rat }
 
 func selectUCB(states []ucbState, t, maxBits int) (int, error) {
+	return selectUCBWithCache(states, t, maxBits, nil)
+}
+
+func selectUCBWithCache(states []ucbState, t, maxBits int, cache *ratinterval.LnCache) (int, error) {
 	xs := make([]ucbIndex, len(states))
 	for i, s := range states {
 		spent := num(s.count).mul(s.cost)
 		xs[i] = ucbIndex{a: s.sum.div(spent), d: spent.mul(s.cost)}
 	}
 	for p := 64; p <= maxBits; p *= 2 {
-		lo, hi := logBounds(t, p)
+		bounds, err := cache.Ln(num(int64(t)).Rat, p)
+		if err != nil {
+			return -1, err
+		}
+		lo, hi := rat{bounds.Lo()}, rat{bounds.Hi()}
 		best := 0
 		for i := range xs {
 			x := &xs[i]
@@ -144,34 +154,6 @@ func selectUCB(states []ucbState, t, maxBits int) (int, error) {
 		}
 	}
 	return -1, fmt.Errorf("UCB precision insufficient at %d bits for step %d", maxBits, t)
-}
-
-// For 1 <= w <= 2, return the truncated log series and a geometric
-// bound on its tail, starting with the first omitted odd power.
-func logSeries(w rat, m int64) (rat, rat) {
-	z := w.sub(num(1)).div(w.add(num(1)))
-	if z.Sign() == 0 {
-		return num(0), num(0)
-	}
-	square, term, sum := z.mul(z), num(2).mul(z), num(0)
-	for j := int64(0); j < m; j++ {
-		sum = sum.add(term.div(num(2*j + 1)))
-		term = term.mul(square)
-	}
-	return sum, term.div(num(2*m + 1).mul(num(1).sub(square)))
-}
-
-func logBounds(t, p int) (rat, rat) {
-	k := bits.Len(uint(t)) - 1
-	y := num(int64(t)).div(num(1 << k))
-	// z <= 1/3 implies each tail <= (3/4)*9^(-m).
-	// Since k+1 <= 64, 3m >= p+6 makes the combined width < 2^(-p).
-	m := int64((p + 8) / 3)
-	l, r := logSeries(num(2), m)
-	u, v := logSeries(y, m)
-	scale := num(int64(k))
-	lo := scale.mul(l).add(u)
-	return lo, lo.add(scale.mul(r)).add(v)
 }
 
 // Round both the scaled radicand and the integer square root outward.

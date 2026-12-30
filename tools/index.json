@@ -594,6 +594,17 @@
       "keywords": ["DRAT", "RUP", "RAT", "extension variables"],
       "lean_constants": [],
       "invoke_template": "go run ./vsids-drat-cert -spec {spec}"
+    },
+    {
+      "name": "witness-harvester",
+      "lang": "go",
+      "role": "falsifier",
+      "domain": "logic",
+      "verify_mode": "lean_core",
+      "input_format": "json_spec",
+      "keywords": ["witness harvesting", "induction strengthening", "CEGAR"],
+      "lean_constants": [],
+      "invoke_template": "go run ./witness-harvester disprove -in {spec}"
     }
   ]
 }

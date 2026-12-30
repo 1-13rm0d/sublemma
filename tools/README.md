@@ -56,6 +56,7 @@
 | [treecp-res-cert](treecp-res-cert/) | Go | Verify tree-like Cutting Planes refutations with exact floor division. |
 | [unify-cert](unify-cert/) | Go | Solve first-order and Miller pattern equations and verify unification certificates. |
 | [vsids-drat-cert](vsids-drat-cert/) | Go | Verify DRAT refutations and audit extension variables. |
+| [witness-harvester](witness-harvester/) | Go | Search bounded arithmetic goals for Lean refutations and strengthen affine induction invariants. |
 
 [The routing index](index.json) lists these tools in the same order. Update both
 when adding a tool and run `go test ./internal/toolindex`. Invocation templates

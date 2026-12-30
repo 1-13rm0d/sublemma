@@ -50,10 +50,39 @@ type arithVarInfo struct {
 // goals into an arith-witness JSON spec and binds verification to the exact
 // input statement (or its exact negation for forall_refute).
 func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
-	if stmt == nil || len(stmt.binders) != 0 || !validArithLeanType(stmt.rawType) {
+	view, ok := matchingView(stmt)
+	if !ok {
 		return nil, false
 	}
-	toks := stripOuterParens(stmt.typeTokens)
+	toks, ok := universalTokens(view, func(ts []lexTok) bool { _, ok := parseArithDomain(ts); return ok })
+	if !ok {
+		return nil, false
+	}
+	original := *stmt
+	if len(stmt.binders) > 0 {
+		var groups []string
+		for _, b := range stmt.binders {
+			groups = append(groups, collapseWS(b.raw))
+		}
+		original.rawType = "∀ " + strings.Join(groups, " ") + ", " + stmt.rawType
+		original.binders = nil
+		var err error
+		original.typeTokens, err = lexLeanTokens(original.rawType)
+		if err != nil {
+			return nil, false
+		}
+	}
+	if !validArithLeanType(strings.ReplaceAll(original.rawType, ";", " ")) {
+		return nil, false
+	}
+	target := original
+	if len(stmt.binders) > 0 || mentions(original.typeTokens, "let") {
+		target.typeTokens = toks
+		target.rawType = strings.Join(tokTexts(toks), " ")
+	}
+	if !validArithLeanType(target.rawType) {
+		return nil, false
+	}
 	if len(toks) < 4 {
 		return nil, false
 	}
@@ -92,13 +121,13 @@ func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
 	var predNode any
 
 	if mode == "exists" {
-		conjuncts := splitTopLevelOp(bodyToks, "∧", "/\\")
+		conjuncts := conjuncts(bodyToks, "", 0)
 		if len(conjuncts) < 2 {
 			return nil, false
 		}
 		var predParts []any
-		for _, c := range conjuncts {
-			c = stripOuterParens(c)
+		for _, leaf := range conjuncts {
+			c := leaf.typeTokens
 			node, err := parseArithBoolExpr(c, varMap, anyInt)
 			if err != nil {
 				return nil, false
@@ -126,8 +155,12 @@ func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
 		hyps := chain[:len(chain)-1]
 		concl := stripOuterParens(chain[len(chain)-1])
 		for _, h := range hyps {
-			for _, sub := range splitTopLevelOp(stripOuterParens(h), "∧", "/\\") {
-				sub = stripOuterParens(sub)
+			leaves := conjuncts(h, "", 0)
+			if len(leaves) == 0 {
+				return nil, false
+			}
+			for _, leaf := range leaves {
+				sub := leaf.typeTokens
 				node, err := parseArithBoolExpr(sub, varMap, anyInt)
 				if err != nil {
 					return nil, false
@@ -183,7 +216,7 @@ func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
 		Mode: mode,
 		Target: &arithTargetTheorem{
 			Name: stmt.fullName,
-			Type: stmt.rawType,
+			Type: target.rawType,
 		},
 		Imports:   stmt.imports,
 		Vars:      varSpecs,
@@ -204,12 +237,27 @@ func adaptArithWitness(stmt *parsedStmt) (*adaptedPlan, bool) {
 		nativeQuery: "arith-witness " + string(rawJSON),
 		refute:      refute,
 		verifyAndBind: func(code string) (string, string, error) {
+			check := verifyExactTheoremMatch
 			if refute {
-				if err := verifyNegatedTheoremMatch(stmt, code, pol); err != nil {
-					return "", "", err
+				check = verifyNegatedTheoremMatch
+			}
+			if err := check(&target, code, pol); err != nil {
+				return "", "", err
+			}
+			if target.rawType != original.rawType {
+				// The CLI forbids semicolons. Restore the original (universally
+				// closed) type and ask Lean to check definitional equality.
+				got, err := extractPublicTheorem(code, pol)
+				if err != nil || !strings.HasPrefix(code[got.proofStart:], "by\n") {
+					return "", "", errors.New("expected arithmetic tactic proof")
 				}
-			} else {
-				if err := verifyExactTheoremMatch(stmt, code, pol); err != nil {
+				public, normalized := original.rawType, target.rawType
+				if refute {
+					public = "¬ (" + public + ")"
+					normalized = "¬ (" + normalized + ")"
+				}
+				code = code[:got.typeStart] + public + " := by\n  change " + normalized + code[got.proofStart+2:]
+				if err := check(&original, code, pol); err != nil {
 					return "", "", err
 				}
 			}

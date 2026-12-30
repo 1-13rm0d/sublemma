@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -595,5 +596,298 @@ func TestMissingAdapterBinarySkipsRemoteProbes(t *testing.T) {
 	}
 	if !sawUnresolved {
 		t.Fatalf("expected certifier_dispatch unresolved stage, got %+v", r.Stages)
+	}
+}
+
+func TestKeywordFallbackNeedsNativeInput(t *testing.T) {
+	stmt := "theorem demo_prime_bound (p : Nat) (h : Nat.Prime p) (h2 : PocklingtonCertified p) : 2 ≤ p := by sorry"
+	p := setup(t, nil)
+	runner := &captureRunner{}
+	p.runner = runner
+	r := p.run(t.Context(), &stmt, "", "")
+	skipped := false
+	for _, s := range r.Stages {
+		if s.Name == "certifier_dispatch" && s.Status == "skipped_no_match" {
+			skipped = true
+		}
+	}
+	if !skipped || len(r.Matched) != 0 || runner.gotTool != "" {
+		t.Errorf("unexpected dispatch %+v %+v", r, runner)
+	}
+	const query = "prime-bound-cert {}"
+	p.run(t.Context(), &stmt, query, "")
+	if runner.gotTool != "prime-bound-cert" || runner.gotQuery != query {
+		t.Fatalf("missing native dispatch %+v", runner)
+	}
+}
+
+func TestConjunctsPrecedence(t *testing.T) {
+	for _, expr := range []string{
+		"",
+		"∀ i : Fin 2, 0 ≤ x i ∧ x 0 ≤ 1",
+		"forall i : Fin 2, 0 ≤ x i ∧ x 0 ≤ 1",
+		"∃ n : Nat, 1 ≤ n ∧ n ≤ 10",
+		"exists n : Nat, 1 ≤ n ∧ n ≤ 10",
+		"fun x => x ≤ 1 ∧ x ≥ 0",
+		"λ x => x ≤ 1 ∧ x ≥ 0",
+		"let x := 1; x ≤ 1 ∧ x ≥ 0",
+	} {
+		ts, err := lexLeanTokens(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []stmtBinder{{names: []string{"h"}, typeTokens: ts}}
+		if got := conjuncts(ts, "h", 0); !reflect.DeepEqual(got, want) {
+			t.Errorf("expected unchanged binder for %q, got %v", expr, got)
+		}
+	}
+	for _, op := range []string{"∨", "\\/", "→", "->", "↔", "<->"} {
+		t.Run(op, func(t *testing.T) {
+			for _, expr := range []string{"(A " + op + " B ∧ C)", "(A ∧ B " + op + " C)"} {
+				ts, err := lexLeanTokens(expr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := conjuncts(ts, "h", 0)
+				if len(got) != 1 || got[0].names[0] != "h" || len(got[0].typeTokens) != len(ts)-2 {
+					t.Errorf("unexpected projections for %s: %v", expr, got)
+				}
+			}
+			ts, err := lexLeanTokens("(A " + op + " B) ∧ C")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := conjuncts(ts, "h", 0); len(got) != 2 {
+				t.Errorf("expected two projections, got %v", got)
+			}
+		})
+	}
+}
+
+func TestAdapterInvariance(t *testing.T) {
+	a := buildRealTool(t, "../arith-witness", "arith-witness")
+	f := buildRealTool(t, "../farkas-cert", "farkas-cert")
+	t.Setenv("PATH", a+":"+f)
+	idx, err := toolindex.Load("../index.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pipeline{index: idx}
+	for _, family := range []struct {
+		tool     string
+		variants map[string]string
+	}{
+		{"arith-witness", map[string]string{
+			"base":        ": ∀ n : Nat, 1 ≤ n → n ≤ 10 → n * n ≠ 49",
+			"binder":      "(n : Nat) (h1 : 1 ≤ n) (h2 : n ≤ 10) : n * n ≠ 49",
+			"and":         "(n : Nat) (h1 : 1 ≤ n ∧ n ≤ 10) : n * n ≠ 49",
+			"alpha":       "(m : Nat) (lo : 1 ≤ m) (hi : m ≤ 10) : m * m ≠ 49",
+			"permute":     ": ∀ n : Nat, n ≤ 10 → 1 ≤ n → n * n ≠ 49",
+			"flip":        ": ∀ n : Nat, n ≥ 1 → 10 ≥ n → n * n ≠ 49",
+			"outer":       ": (let P : Prop := (∀ n : Nat, 1 ≤ n → n ≤ 10 → n * n ≠ 49); P)",
+			"inner":       ": ∀ n : Nat, let k := 10 in 1 ≤ n → n ≤ k → n * n ≠ 49",
+			"associate":   ": ∀ n : Nat, (n ≤ 10 ∧ 1 ≤ n) → n * n ≠ 49",
+			"exists":      ": ∃ n : Nat, 1 ≤ n ∧ n ≤ 10 ∧ n * n = 49",
+			"existsOuter": ": (let P : Prop := (∃ n : Nat, 1 ≤ n ∧ n ≤ 10 ∧ n * n = 49); P)",
+			"existsInner": ": ∃ n : Nat, let k := 10; 1 ≤ n ∧ n ≤ k ∧ n * n = 49",
+			"existsAssoc": ": ∃ n : Nat, (1 ≤ n ∧ n ≤ 10) ∧ n * n = 49",
+		}},
+		{"farkas-cert", map[string]string{
+			"letForall": ": (let P : Prop := (∀ x y : Rat, x + y ≤ 1 → -x - y ≤ -2 → False); P)",
+			"letArrow":  "(x y : Rat) : let k := 1; x + y ≤ k → -x - y ≤ -2 → False",
+			"letHyp":    "(x y : Rat) : (let s := x + y; s ≤ 1) → -x - y ≤ -2 → False",
+			"letBound":  "(x y : Rat) (h1 : x + y ≤ 1) : let c := 2; x + y ≤ c",
+			"base":      "(x y : Rat) (h1 : x + y ≤ 1) (h2 : -x - y ≤ -2) : False",
+			"alpha":     "(u v : Rat) (lo : u + v ≤ 1) (hi : -u - v ≤ -2) : False",
+			"permute":   "(x y : Rat) (h2 : -x - y ≤ -2) (h1 : x + y ≤ 1) : False",
+			"flip":      "(x y : Rat) (h1 : 1 ≥ x + y) (h2 : -2 ≥ -x - y) : False",
+			"associate": "(x y : Rat) (h1 : y + x ≤ 1) (h2 : -x - y ≤ -2) : False",
+			"outer":     "(x y : Rat) (h1 : x + y ≤ 1) (h2 : -x - y ≤ -2) : (let P : Prop := False; P)",
+			"inner":     "(x y : Rat) (h1 : let s := x + y; s ≤ 1) (h2 : -x - y ≤ -2) : False",
+			"forall":    ": ∀ x y : Rat, x + y ≤ 1 → -x - y ≤ -2 → False",
+			"and":       "(x y : Rat) (h1 : x + y ≤ 1 ∧ -x - y ≤ -2) : False",
+			"mixed":     "(x : Rat) : ∀ y : Rat, x + y ≤ 1 ∧ -x - y ≤ -2 → False",
+			"nested":    "(x y : Rat) (h : (x + y ≤ 1 ∧ x ≤ 5) ∧ -x - y ≤ -2) : False",
+		}},
+		{"evolve-cex", map[string]string{
+			"base":      ": ¬ ∃ S : Finset (Fin 100), IsSidon S ∧ S.card ≥ 12",
+			"alpha":     ": ¬ ∃ A : Finset (Fin 100), IsSidon A ∧ A.card ≥ 12",
+			"permute":   ": ¬ ∃ S : Finset (Fin 100), S.card ≥ 12 ∧ IsSidon S",
+			"flip":      ": ¬ ∃ S : Finset (Fin 100), IsSidon S ∧ 12 ≤ S.card",
+			"universe":  ": let u := 100; ¬ ∃ S : Finset (Fin u), IsSidon S ∧ S.card ≥ 12",
+			"outer":     ": let P : Prop := (¬ ∃ S : Finset (Fin 100), IsSidon S ∧ S.card ≥ 12); P",
+			"inner":     ": ¬ ∃ S : Finset (Fin 100), let k := 12; let j := k in IsSidon S ∧ S.card ≥ j",
+			"associate": ": ¬ ∃ S : Finset (Fin 100), (12 ≤ S.card) ∧ (IsSidon S)",
+			"binder":    "(S : Finset (Fin 100)) (h : IsSidon S) : S.card < 12",
+		}},
+	} {
+		hits := 0
+		for name, sig := range family.variants {
+			t.Run(family.tool+"/"+name, func(t *testing.T) {
+				src := "theorem demo " + sig + " := by sorry"
+				auditResult, err := audit(src, false)
+				if err != nil || auditResult.hole != strings.LastIndex(src, "sorry") {
+					t.Fatalf("hole %d %v", auditResult.hole, err)
+				}
+				stmt, err := parseStatement(src, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				evolve := family.tool == "evolve-cex"
+				plan, ok := adaptStatementForStage(stmt, evolve)
+				if !ok || plan.toolName != family.tool {
+					t.Fatalf("missed %s", src)
+				}
+				code := makeMockEvolveLean("sidon", 100, 12, 0)
+				want := "EvolveCex.sidon_u100_k12"
+				if evolve {
+					if plan.nativeQuery != "evolve-cex sidon 100 12" {
+						t.Fatal(plan.nativeQuery)
+					}
+				} else {
+					want = "demo"
+					tool, found := p.lookupTool(plan.toolName, "certifier")
+					if !found {
+						t.Fatal("missing tool")
+					}
+					code, err = (commands{}).Run(t.Context(), tool, plan.nativeQuery)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				bound, decl, err := plan.verifyAndBind(code)
+				if err != nil || decl != want {
+					t.Fatalf("binding %s %v", decl, err)
+				}
+				if family.tool == "farkas-cert" && !strings.Contains(bound, stmt.rawHeader+" := by") {
+					t.Fatal(bound)
+				}
+				if family.tool == "farkas-cert" {
+					first := map[string]string{
+						"letForall": "∀ x y : Rat , x + y ≤ 1 → - x - y ≤ - 2 → False\n  intro x y _farkas_ih0 _farkas_ih1",
+						"letArrow":  "x + y ≤ 1 → - x - y ≤ - 2 → False\n  intro _farkas_ih0 _farkas_ih1",
+						"letHyp":    "( ( x + y ) ≤ 1 ) → - x - y ≤ - 2 → False\n  intro _farkas_ih0 _farkas_ih1",
+						"letBound":  "x + y ≤ 2",
+					}[name]
+					if first != "" && !strings.Contains(bound, stmt.rawHeader+" := by\n  change "+first+"\n") {
+						t.Fatalf("unexpected proof opening in %s", bound)
+					}
+					for _, fragment := range map[string][]string{
+						"inner":  {"change ( x + y ) ≤ 1 at h1"},
+						"mixed":  {"intro y _farkas_ih0", "[_farkas_ih0.1]", "[_farkas_ih0.2]"},
+						"and":    {"[h1.1]", "[h1.2]"},
+						"forall": {"intro x y _farkas_ih0 _farkas_ih1"},
+						"nested": {"[h.1.1]", "[h.1.2]", "[h.2]"},
+					}[name] {
+						if !strings.Contains(bound, fragment) {
+							t.Fatalf("missing %q in %s", fragment, bound)
+						}
+					}
+				}
+				if family.tool == "arith-witness" {
+					typ := stmt.rawType
+					if len(stmt.binders) > 0 {
+						typ = "∀ " + strings.TrimSpace(strings.TrimSuffix(sig, " : "+typ)) + ", " + typ
+					}
+					if !strings.HasPrefix(name, "exists") {
+						typ = "¬ (" + typ + ")"
+					}
+					if !strings.Contains(bound, "theorem demo : "+typ+" := by") {
+						t.Fatal(bound)
+					}
+				}
+				hits++
+			})
+		}
+		if hits == 0 || hits != len(family.variants) {
+			t.Errorf("%s bound %d/%d", family.tool, hits, len(family.variants))
+		}
+	}
+}
+
+func TestRejectedHoles(t *testing.T) {
+	for _, src := range []string{
+		"theorem a : True := by trivial",
+		"theorem a : True := by trivial := by sorry",
+		"theorem a : let P := True; P := by trivial := by sorry",
+		"theorem a : True := by trivial\nlemma b : True := by sorry",
+		"theorem a : True := by sorry\ntheorem b : True := by sorry",
+	} {
+		words := strings.Fields(strings.ReplaceAll(src, ":=", ": ="))
+		if _, ok := declSorryHole(words, make([]int, len(words)), 0, len(words)); ok {
+			t.Errorf("accepted hole in %s", src)
+		}
+		if _, err := parseStatement(src, true); err == nil {
+			t.Errorf("parsed %s", src)
+		}
+	}
+}
+
+func TestEvolveRejectsShadowedProjection(t *testing.T) {
+	stmt, err := parseStatement("theorem demo : ¬ ∃ S : Finset (Fin 100), IsSidon S ∧ (let S := ∅; S.card ≥ 12) := by sorry", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := adaptEvolveCex(stmt); ok {
+		t.Fatal("accepted projection on shadowed S")
+	}
+}
+
+func TestUnfoldRejectsUnsafeAliases(t *testing.T) {
+	for _, src := range []string{
+		"let S := ∅; S.card ≥ 12",
+		"let k := S.card; ∀ S : Finset Nat, k ≥ 12",
+		"let x := 1; fun x => x",
+		"let x := 1; λ x => x",
+	} {
+		ts, err := lexLeanTokens(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := unfold(ts, aliases{}, 0); ok {
+			t.Errorf("accepted %s", src)
+		}
+	}
+}
+
+func TestBoundedAliases(t *testing.T) {
+	const goal = "∃ n : Nat, 1 ≤ n ∧ n ≤ 10 ∧ n * n = 49"
+	var deep, large strings.Builder
+	large.WriteString("let a0 := 1; ")
+	for i := 1; i <= 50; i++ {
+		fmt.Fprintf(&deep, "let k%d := 1; ", i)
+		if i <= 14 {
+			fmt.Fprintf(&large, "let a%d := a%d + a%d; ", i, i-1, i-1)
+		}
+	}
+	for _, prefix := range []string{"let k := k + 1; ", "let a := b; let b := a; ", "let k := n; ", deep.String(), large.String()} {
+		stmt, err := parseStatement("theorem demo : "+prefix+goal+" := by sorry", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := adaptArithWitness(stmt); ok {
+			t.Errorf("accepted %s", prefix)
+		}
+	}
+	for _, tc := range []struct{ src, want string }{
+		{"let n := 5; " + goal, goal},
+		{"let n := 5; forall n : Nat, n ≤ 10", "forall n : Nat, n ≤ 10"},
+		{"let n := 5; exists n : Nat, n ≤ 10", "exists n : Nat, n ≤ 10"},
+		{"let S := ∅; ∀ S : Finset Nat, S.card ≥ 12", "∀ S : Finset Nat, S.card ≥ 12"},
+		{"¬ let P := True; P ∧ False", "¬ (True ∧ False)"},
+		{"- let k := 1; k + 1", "- (1 + 1)"},
+		{"2 * let k := 1; k + 1", "2 * (1 + 1)"},
+		{"let k := 1; let k := 10 in k + kk", "10 + kk"},
+		{"let k : Nat := (let j := 10; j); k + k", "10 + 10"},
+	} {
+		ts, err := lexLeanTokens(tc.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := unfold(ts, aliases{}, 0)
+		want, err := lexLeanTokens(tc.want)
+		if !ok || err != nil || !tokensExactEqual(got, want) {
+			t.Errorf("%s yielded %v", tc.src, tokTexts(got))
+		}
 	}
 }

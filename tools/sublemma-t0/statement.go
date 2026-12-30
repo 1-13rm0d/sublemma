@@ -32,6 +32,11 @@ type parsedStmt struct {
 	rawType    string
 	rawHeader  string
 	hasSorry   bool
+	typeStart  int
+	proofStart int
+
+	// Matching views retain the full goal before peeling universal binders.
+	unfoldedType []lexTok
 }
 
 type adaptedPlan struct {
@@ -255,6 +260,7 @@ func parseDecl(src string, toks []lexTok, start int, nsStack, imports []string, 
 	// Scan return type until top-level ":=".
 	depth := 0
 	assignIdx := -1
+	pendingLets := 0
 	for j := i; j < len(toks); j++ {
 		switch toks[j].text {
 		case "(", "[", "{":
@@ -264,7 +270,15 @@ func parseDecl(src string, toks []lexTok, start int, nsStack, imports []string, 
 			if depth < 0 {
 				return nil, 0, errors.New("unbalanced delimiter in type")
 			}
+		case "let":
+			if depth == 0 {
+				pendingLets++
+			}
 		case ":=":
+			if depth == 0 && pendingLets > 0 {
+				pendingLets--
+				continue
+			}
 			if depth == 0 {
 				assignIdx = j
 			}
@@ -315,6 +329,8 @@ func parseDecl(src string, toks []lexTok, start int, nsStack, imports []string, 
 		rawType:    rawType,
 		rawHeader:  rawHeader,
 		hasSorry:   hasSorry,
+		typeStart:  typeToks[0].start,
+		proofStart: bodyToks[0].start,
 	}, bodyEnd, nil
 }
 

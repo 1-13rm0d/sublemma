@@ -77,14 +77,25 @@ func declSorryHole(words []string, wordStarts []int, start, end int) (int, bool)
 	if words[trimmedEnd-4] != ":" || words[trimmedEnd-3] != "=" || words[trimmedEnd-2] != "by" || words[trimmedEnd-1] != "sorry" {
 		return -1, false
 	}
-	for _, w := range words[start+2 : trimmedEnd-4] {
+	pending := 0
+	for i := start + 2; i < trimmedEnd-4; i++ {
+		w := words[i]
+		if w == "let" {
+			pending++
+		}
+		if w == ":" && words[i+1] == "=" {
+			if pending == 0 {
+				return -1, false
+			}
+			pending--
+		}
 		switch w {
 		case "theorem", "lemma", "example", "def", "abbrev", "instance", "axiom", "opaque",
 			"structure", "class", "inductive", "private", "protected", "namespace", "section", "end":
 			return -1, false
 		}
 	}
-	if strings.Count(strings.Join(words[start:trimmedEnd], " "), ": =") != 1 {
+	if pending != 0 {
 		return -1, false
 	}
 	return wordStarts[trimmedEnd-1], true
@@ -331,6 +342,10 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 				r.verifyTarget(ctx, p.verifier, boundCode, expectedDecl, plan.refute)
 				return
 			}
+		}
+		if query == "" {
+			r.record(name, "skipped_no_match", "")
+			continue
 		}
 		matched := false
 		for _, m := range ranked {

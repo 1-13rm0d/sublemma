@@ -244,6 +244,17 @@
       "invoke_template": "go run ./finite-enum -spec {spec}"
     },
     {
+      "name": "flatness-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "optimization_lp",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["flatness", "Farkas", "integer infeasibility"],
+      "lean_constants": [],
+      "invoke_template": "go run ./flatness-cert -spec {spec}"
+    },
+    {
       "name": "fourier-cert",
       "lang": "go",
       "role": "certifier",
@@ -363,6 +374,17 @@
       "keywords": ["physics", "evidence bundle", "claim", "packager"],
       "lean_constants": [],
       "invoke_template": "go run ./physics-cert-pack -input {cert} -problem {problem} -login {login} -seq {seq} -out-dir {dir}"
+    },
+    {
+      "name": "pit-frag-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "finite_fields",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["polynomial identity testing", "Kronecker", "sparse hitting set"],
+      "lean_constants": [],
+      "invoke_template": "go run ./pit-frag-cert -spec {spec}"
     },
     {
       "name": "premise-search",
@@ -541,6 +563,17 @@
       "invoke_template": "go run ./tactic-mine validate -in {file} -json"
     },
     {
+      "name": "treecp-res-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "proof_complexity",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["cutting planes", "tree-like", "refutation"],
+      "lean_constants": [],
+      "invoke_template": "go run ./treecp-res-cert -spec {spec}"
+    },
+    {
       "name": "unify-cert",
       "lang": "go",
       "role": "certifier",
@@ -550,6 +583,17 @@
       "keywords": ["unification", "Miller patterns", "first-order terms", "most general unifier"],
       "lean_constants": [],
       "invoke_template": "go run ./unify-cert -mode solve -spec {spec}"
+    },
+    {
+      "name": "vsids-drat-cert",
+      "lang": "go",
+      "role": "certifier",
+      "domain": "sat",
+      "verify_mode": "standalone",
+      "input_format": "json_spec",
+      "keywords": ["DRAT", "RUP", "RAT", "extension variables"],
+      "lean_constants": [],
+      "invoke_template": "go run ./vsids-drat-cert -spec {spec}"
     }
   ]
 }

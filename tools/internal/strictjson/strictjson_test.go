@@ -3,10 +3,12 @@ package strictjson
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -293,3 +295,147 @@ func TestRedactURLAndErrors(t *testing.T) {
 type sliceError []string
 
 func (s sliceError) Error() string { return strings.Join(s, "; ") }
+
+func TestKeySetZero(t *testing.T) {
+	var keys KeySet
+	if raw, ok := keys.Raw(""); raw != "" || ok || keys.Has("spec") || keys.Len() != 0 {
+		t.Fatal("zero KeySet must be empty")
+	}
+}
+
+func TestObjectKeysMatchStructTags(t *testing.T) {
+	type doc struct {
+		Spec int `json:"spec"`
+		K    int `json:"k"`
+	}
+	for _, tc := range []struct{ input, spec, k string }{
+		{`{"spec":1,"k":2}`, "spec", "k"},
+		{`{"SpEC":1,"K":2}`, "SpEC", "K"},
+		{`{"\u017Fpec":1,"\u212A":2}`, "ſpec", "K"},
+	} {
+		var want, got, read doc
+		buf := []byte(tc.input)
+		if err := json.Unmarshal(buf, &want); err != nil || want != (doc{1, 2}) {
+			t.Fatalf("encoding/json control %s: %+v, %v", buf, want, err)
+		}
+		opts := Options{DisallowUnknownFields: true, MaxBytes: int64(len(buf)), MaxDepth: 1}
+		check := func(keys KeySet, err error) {
+			t.Helper()
+			if err != nil || keys.Len() != 2 || keys.Has("missing") {
+				t.Fatalf("%s: keys=%v err=%v", buf, keys, err)
+			}
+			for _, name := range []string{"spec", "SPEC", "ſpec", "k", "K", "K"} {
+				expected := tc.k
+				if strings.EqualFold(name, tc.spec) {
+					expected = tc.spec
+				}
+				if raw, ok := keys.Raw(name); !ok || raw != expected || !keys.Has(name) {
+					t.Fatalf("%s: lookup %q returned %q, %v", buf, name, raw, ok)
+				}
+			}
+		}
+		check(TopLevelKeys(buf, opts))
+		check(DecodeObjectWithKeys(buf, &got, opts))
+		check(DecodeObjectReaderWithKeys(bytes.NewReader(buf), &read, opts))
+		if got != want || read != want {
+			t.Fatalf("%s: decoded %+v and %+v, want %+v", buf, got, read, want)
+		}
+	}
+	keys, err := TopLevelKeys([]byte(`{"":{"nested":1},"zero":0,"nil":null}`), Options{})
+	if err != nil || keys.Len() != 3 || keys.Has("nested") || !keys.Has("") || !keys.Has("zero") || !keys.Has("nil") {
+		t.Fatalf("unexpected presence: %v, %v", keys, err)
+	}
+}
+
+func TestObjectKeysRejectInvalid(t *testing.T) {
+	reject := func(input string, opts Options) {
+		t.Helper()
+		buf := []byte(input)
+		var dst any
+		check := func(keys KeySet, err error) {
+			t.Helper()
+			if err == nil || keys.Len() != 0 {
+				t.Fatalf("%q with %+v: keys=%v err=%v", input, opts, keys, err)
+			}
+		}
+		check(TopLevelKeys(buf, opts))
+		check(DecodeObjectWithKeys(buf, &dst, opts))
+		check(DecodeObjectReaderWithKeys(bytes.NewReader(buf), &dst, opts))
+	}
+	for _, pair := range []string{
+		`"a":1,"a":2`, `"S":1,"s":2`, `"\u017Fpec":1,"spec":2`, `"k":1,"\u212A":2`,
+	} {
+		reject("{"+pair+"}", Options{})
+		reject(`{"items":[{`+pair+`}]}`, Options{})
+	}
+	for _, input := range []string{
+		"", " ", "null", "[]", `"text"`, "42", "true", `{"a":}`, `{"a":1`,
+		`{"a":1} {}`, `{"a":1} !`, "{\"\xff\":1}", `{"\uD800":1}`, `{"a":"\uDC00"}`,
+	} {
+		reject(input, Options{})
+	}
+	reject(`{"a":1}`, Options{MaxBytes: 6})
+	reject(`{"a":[]}`, Options{MaxDepth: 1})
+	reject(`{}`, Options{MaxDepth: -1})
+	reject(`{}`, Options{MaxBytes: -1})
+	reject(`{"a":null}`, Options{RejectNulls: true})
+	reject(`{"a":[null]}`, Options{RejectNullArrayElements: true})
+	reject(`{"a":[{"b":null}]}`, Options{NonNullPaths: []string{"a[*].b"}})
+
+	buf := []byte(`{"unknown":1}`)
+	opts := Options{DisallowUnknownFields: true}
+	var dst struct{}
+	if keys, err := DecodeObjectWithKeys(buf, &dst, opts); err == nil || keys.Len() != 0 {
+		t.Fatal("unknown field must fail without returning keys")
+	}
+	if keys, err := DecodeObjectReaderWithKeys(bytes.NewReader(buf), &dst, opts); err == nil || keys.Len() != 0 {
+		t.Fatal("reader must reject unknown field without returning keys")
+	}
+}
+
+func TestCertificateReplayOmitZero(t *testing.T) {
+	type domain struct{}
+	type certificate struct {
+		Value  domain          `json:"value,omitzero"`
+		Domain *domain         `json:"taylor_domain,omitzero"`
+		Map    map[string]int  `json:"empty_map,omitzero"`
+		Ptr    *map[string]int `json:"ptr,omitzero"`
+	}
+	opts := Options{RejectNulls: true, DisallowUnknownFields: true}
+	for _, tc := range []struct {
+		cert certificate
+		key  string
+	}{
+		{certificate{}, ""},
+		{certificate{Domain: &domain{}}, "taylor_domain"},
+		{certificate{Map: map[string]int{}}, "empty_map"},
+		{certificate{Ptr: &map[string]int{}}, "ptr"},
+	} {
+		buf, err := json.Marshal(tc.cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var replay certificate
+		keys, err := DecodeObjectWithKeys(buf, &replay, opts)
+		if err != nil || !reflect.DeepEqual(replay, tc.cert) {
+			t.Fatalf("replay %s: got %+v, want %+v, err=%v", buf, replay, tc.cert, err)
+		}
+		if tc.key == "" {
+			if keys.Len() != 0 {
+				t.Fatalf("zero fields emitted: %s", buf)
+			}
+		} else if keys.Len() != 1 || !keys.Has(tc.key) {
+			t.Fatalf("expected only %q in %s", tc.key, buf)
+		}
+	}
+
+	// A present empty value struct loses presence when re-emitted.
+	var value certificate
+	keys, err := DecodeObjectWithKeys([]byte(`{"value":{}}`), &value, opts)
+	if err != nil || !keys.Has("value") {
+		t.Fatalf("missing value: %v", err)
+	}
+	if buf, err := json.Marshal(value); err != nil || string(buf) != "{}" {
+		t.Fatalf("expected omitted zero struct, got %s, %v", buf, err)
+	}
+}

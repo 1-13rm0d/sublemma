@@ -46,6 +46,10 @@ type Options struct {
 // DecodeReader reads a single JSON value from r and decodes it into dst under
 // the strict validation rules configured in opts.
 func DecodeReader(r io.Reader, dst any, opts Options) error {
+	return decodeReader(r, dst, opts, nil)
+}
+
+func decodeReader(r io.Reader, dst any, opts Options, keys *KeySet) error {
 	if isNilReader(r) {
 		return errors.New("json reader is nil")
 	}
@@ -60,15 +64,16 @@ func DecodeReader(r io.Reader, dst any, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("read json input: %w", err)
 	}
-	if int64(len(buf)) > maxBytes {
-		return fmt.Errorf("json input exceeds maximum size of %d bytes", maxBytes)
-	}
-	return decodeValidatedBytes(buf, dst, maxDepth, opts)
+	return validateAndDecode(buf, dst, maxBytes, maxDepth, opts, keys)
 }
 
 // DecodeBytes validates buf and decodes a single JSON value into dst under the
 // strict validation rules configured in opts.
 func DecodeBytes(buf []byte, dst any, opts Options) error {
+	return decodeBytes(buf, dst, opts, nil)
+}
+
+func decodeBytes(buf []byte, dst any, opts Options, keys *KeySet) error {
 	maxBytes, maxDepth, err := normalizeLimits(opts)
 	if err != nil {
 		return err
@@ -76,10 +81,7 @@ func DecodeBytes(buf []byte, dst any, opts Options) error {
 	if err := validateDst(dst); err != nil {
 		return err
 	}
-	if int64(len(buf)) > maxBytes {
-		return fmt.Errorf("json input exceeds maximum size of %d bytes", maxBytes)
-	}
-	return decodeValidatedBytes(buf, dst, maxDepth, opts)
+	return validateAndDecode(buf, dst, maxBytes, maxDepth, opts, keys)
 }
 
 func normalizeLimits(opts Options) (int64, int, error) {
@@ -124,7 +126,21 @@ func isNilReader(r io.Reader) bool {
 	}
 }
 
-func decodeValidatedBytes(buf []byte, dst any, maxDepth int, opts Options) error {
+func validateAndDecode(buf []byte, dst any, maxBytes int64, maxDepth int, opts Options, keys *KeySet) error {
+	if err := validateDocument(buf, maxBytes, maxDepth, opts, keys); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(buf))
+	if opts.DisallowUnknownFields {
+		dec.DisallowUnknownFields()
+	}
+	return dec.Decode(dst)
+}
+
+func validateDocument(buf []byte, maxBytes int64, maxDepth int, opts Options, keys *KeySet) error {
+	if int64(len(buf)) > maxBytes {
+		return fmt.Errorf("json input exceeds maximum size of %d bytes", maxBytes)
+	}
 	if !utf8.Valid(buf) {
 		return errors.New("json input is not valid UTF-8")
 	}
@@ -139,7 +155,7 @@ func decodeValidatedBytes(buf []byte, dst any, maxDepth int, opts Options) error
 
 	vdec := json.NewDecoder(bytes.NewReader(buf))
 	vdec.UseNumber()
-	if err := validateValue(vdec, 0, maxDepth, "", false, opts, nonNullSet); err != nil {
+	if err := validateValue(vdec, 0, maxDepth, "", false, opts, nonNullSet, keys); err != nil {
 		return err
 	}
 	extra, err := vdec.Token()
@@ -150,13 +166,6 @@ func decodeValidatedBytes(buf []byte, dst any, maxDepth int, opts Options) error
 		return fmt.Errorf("unexpected trailing json token %v", extra)
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(buf))
-	if opts.DisallowUnknownFields {
-		dec.DisallowUnknownFields()
-	}
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -241,10 +250,14 @@ func validateValue(
 	inArray bool,
 	opts Options,
 	nonNullSet map[string]struct{},
+	keys *KeySet,
 ) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return fmt.Errorf("decode json token: %w", err)
+	}
+	if keys != nil && tok != json.Delim('{') {
+		return errors.New("expected top-level json object")
 	}
 	if tok == nil {
 		loc := path
@@ -304,7 +317,7 @@ func validateValue(
 			if path != "" {
 				childPath = path + "." + key
 			}
-			if err := validateValue(dec, nextDepth, maxDepth, childPath, false, opts, nonNullSet); err != nil {
+			if err := validateValue(dec, nextDepth, maxDepth, childPath, false, opts, nonNullSet, nil); err != nil {
 				return err
 			}
 		}
@@ -315,12 +328,15 @@ func validateValue(
 		if endTok != json.Delim('}') {
 			return fmt.Errorf("expected '}', got %v", endTok)
 		}
+		if keys != nil {
+			keys.names = seen
+		}
 		return nil
 
 	case '[':
 		elemPath := path + "[*]"
 		for dec.More() {
-			if err := validateValue(dec, nextDepth, maxDepth, elemPath, true, opts, nonNullSet); err != nil {
+			if err := validateValue(dec, nextDepth, maxDepth, elemPath, true, opts, nonNullSet, nil); err != nil {
 				return err
 			}
 		}

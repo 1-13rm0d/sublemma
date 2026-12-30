@@ -44,21 +44,20 @@ type linForm struct {
 }
 
 type parsedLinearConstraint struct {
-	hypName  string // binder or introduced intro name
-	kind     string // "le", "ge", "eq"
-	coeffs   []*big.Rat
-	rhs      *big.Rat
-	fromImpl bool
+	hypName string // binder or introduced intro name
+	kind    string // "le", "ge", "eq"
+	coeffs  []*big.Rat
+	rhs     *big.Rat
 }
 
 type parsedFarkasGoal struct {
-	vectorMode  bool
-	vectorName  string
-	varNames    []string
-	numVars     int
-	nonnegVars  bool
-	nonnegHyp   string
-	nonnegImpl  bool
+	vectorMode bool
+	vectorName string
+	varNames   []string
+	numVars    int
+	nonnegVars bool
+	nonnegHyp  string
+
 	constraints []parsedLinearConstraint
 	mode        string // "infeasible" or "bound"
 	sense       string // "ub" or "lb"
@@ -91,7 +90,8 @@ func formatStrictRat(r *big.Rat) string {
 // math/big.Rat dual multipliers, verifies the emitted certificate against
 // the extracted problem, and bridges it to the exact input theorem signature.
 func adaptFarkasCert(stmt *parsedStmt) (*adaptedPlan, bool) {
-	if stmt == nil {
+	view, ok := matchingView(stmt)
+	if !ok {
 		return nil, false
 	}
 	for _, ns := range stmt.namespaces {
@@ -99,17 +99,22 @@ func adaptFarkasCert(stmt *parsedStmt) (*adaptedPlan, bool) {
 			return nil, false
 		}
 	}
-	for _, b := range stmt.binders {
+	for _, b := range view.binders {
 		for _, name := range b.names {
 			if strings.HasPrefix(name, "_sublemma_t0_") || strings.HasPrefix(name, "_farkas_") {
 				return nil, false
 			}
 		}
 	}
-	goal, ok := parseFarkasGoal(stmt)
+	var intros []string
+	for _, b := range view.binders[len(stmt.binders):] {
+		intros = append(intros, b.names...)
+	}
+	goal, ok := parseFarkasGoal(view)
 	if !ok {
 		return nil, false
 	}
+	goal.implNames = append(intros, goal.implNames...)
 	mults, ok := solveFarkasDual(goal)
 	if !ok {
 		return nil, false
@@ -158,7 +163,7 @@ func adaptFarkasCert(stmt *parsedStmt) (*adaptedPlan, bool) {
 			if err := verifyFarkasEmittedCert(code, goal); err != nil {
 				return "", "", err
 			}
-			bridged, err := bridgeFarkasCert(stmt, goal, code)
+			bridged, err := bridgeFarkasCert(stmt, view, goal, code)
 			if err != nil {
 				return "", "", err
 			}
@@ -227,53 +232,40 @@ func parseFarkasGoal(stmt *parsedStmt) (*parsedFarkasGoal, bool) {
 		return nil, false
 	}
 
-	// Remaining binders must all be single-name hypotheses (nonneg or linear constraint).
-	for ; bIdx < len(stmt.binders); bIdx++ {
-		b := stmt.binders[bIdx]
+	// Each implication introduces one proof, even for nested conjunctions.
+	chain := splitTopLevelImplies(stmt.typeTokens)
+	conclToks := stripOuterParens(chain[len(chain)-1])
+	hyps := stmt.binders[bIdx:]
+	for idx, h := range chain[:len(chain)-1] {
+		name := fmt.Sprintf("_farkas_ih%d", idx)
+		g.implNames = append(g.implNames, name)
+		hyps = append(hyps, stmtBinder{names: []string{name}, typeTokens: h})
+	}
+	for _, b := range hyps {
 		if len(b.names) != 1 {
 			return nil, false
 		}
-		if g.vectorMode && matchVectorNonneg(b.typeTokens, g.vectorName, g.numVars) {
-			if g.nonnegVars {
-				return nil, false
-			}
-			g.nonnegVars = true
-			g.nonnegHyp = b.names[0]
-			continue
-		}
-		c, ok := parseLinearConstraintToks(b.typeTokens, g.vectorMode, g.vectorName, varIndex, g.numVars)
-		if !ok {
+		leaves := conjuncts(b.typeTokens, b.names[0], 0)
+		if len(leaves) == 0 {
 			return nil, false
 		}
-		c.hypName = b.names[0]
-		g.constraints = append(g.constraints, c)
-	}
-
-	// Return type may be an implication chain `h1 → h2 → ... → concl`.
-	chain := splitTopLevelImplies(stripOuterParens(stmt.typeTokens))
-	conclToks := stripOuterParens(chain[len(chain)-1])
-	for idx, hToks := range chain[:len(chain)-1] {
-		hToks = stripOuterParens(hToks)
-		hName := fmt.Sprintf("_farkas_ih%d", idx)
-		g.implNames = append(g.implNames, hName)
-		if g.vectorMode && matchVectorNonneg(hToks, g.vectorName, g.numVars) {
-			if g.nonnegVars {
+		for _, leaf := range leaves {
+			if g.vectorMode && matchVectorNonneg(leaf.typeTokens, g.vectorName, g.numVars) {
+				if g.nonnegVars {
+					return nil, false
+				}
+				g.nonnegVars = true
+				g.nonnegHyp = leaf.names[0]
+				continue
+			}
+			c, ok := parseLinearConstraintToks(leaf.typeTokens, g.vectorMode, g.vectorName, varIndex, g.numVars)
+			if !ok {
 				return nil, false
 			}
-			g.nonnegVars = true
-			g.nonnegHyp = hName
-			g.nonnegImpl = true
-			continue
+			c.hypName = leaf.names[0]
+			g.constraints = append(g.constraints, c)
 		}
-		c, ok := parseLinearConstraintToks(hToks, g.vectorMode, g.vectorName, varIndex, g.numVars)
-		if !ok {
-			return nil, false
-		}
-		c.hypName = hName
-		c.fromImpl = true
-		g.constraints = append(g.constraints, c)
 	}
-
 	if len(g.constraints) == 0 || len(g.constraints) > farkasMaxConstraints {
 		return nil, false
 	}
@@ -1187,7 +1179,7 @@ func verifyFarkasEmittedCert(code string, goal *parsedFarkasGoal) error {
 
 // bridgeFarkasCert privatizes the verified farkas-cert helper theorem and wraps
 // it with a single public theorem having the exact input statement signature.
-func bridgeFarkasCert(stmt *parsedStmt, goal *parsedFarkasGoal, certCode string) (string, error) {
+func bridgeFarkasCert(stmt, view *parsedStmt, goal *parsedFarkasGoal, certCode string) (string, error) {
 	toks, err := lexLeanTokens(certCode)
 	if err != nil {
 		return "", err
@@ -1217,10 +1209,20 @@ func bridgeFarkasCert(stmt *parsedStmt, goal *parsedFarkasGoal, certCode string)
 	}
 	b.WriteString(stmt.rawHeader)
 	b.WriteString(" := by\n")
+	// Otherwise intro can consume a let definition instead of a binder.
+	if mentions(stmt.typeTokens, "let") {
+		fmt.Fprintf(&b, "  change %s\n", strings.Join(tokTexts(view.unfoldedType), " "))
+	}
 	if len(goal.implNames) > 0 {
 		fmt.Fprintf(&b, "  intro %s\n", strings.Join(goal.implNames, " "))
 	}
 
+	// Make zeta reduction explicit before linarith inspects hypotheses.
+	for i, h := range stmt.binders {
+		if mentions(h.typeTokens, "let") {
+			fmt.Fprintf(&b, "  change %s at %s\n", strings.Join(tokTexts(view.binders[i].typeTokens), " "), strings.Join(h.names, " "))
+		}
+	}
 	var vecExpr string
 	var simpLemmas []string
 	if goal.vectorMode {

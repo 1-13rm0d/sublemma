@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -19,10 +20,17 @@ type evolveParams struct {
 // Lean goal shapes and verifies exact parameter & theorem equivalence on the
 // emitted evolve-cex Lean witness.
 func adaptEvolveCex(stmt *parsedStmt) (*adaptedPlan, bool) {
-	if stmt == nil || len(stmt.binders) != 0 {
+	view, ok := matchingView(stmt)
+	if !ok {
 		return nil, false
 	}
-	toks := stripOuterParens(stmt.typeTokens)
+	toks, ok := universalTokens(view, func(ts []lexTok) bool {
+		return len(ts) > 0 && (ts[0].text == "Finset" || ts[0].text == "List")
+	})
+	if !ok {
+		return nil, false
+	}
+	toks = stripOuterParens(toks)
 	if len(toks) < 3 {
 		return nil, false
 	}
@@ -144,6 +152,11 @@ func matchNegatedExistentialEvolve(toks []lexTok) (evolveParams, bool) {
 	conj := splitTopLevelOp(stripOuterParens(body), "∧", "/\\")
 	if len(conj) != 2 {
 		return evolveParams{}, false
+	}
+	second := stripOuterParens(conj[1])
+	_, clique := matchCliqueFree(second, varName)
+	if clique || (len(second) > 0 && (second[0].text == "IsCapSet" || second[0].text == "IsSidon")) {
+		conj[0], conj[1] = conj[1], conj[0]
 	}
 	c0 := tokTexts(stripOuterParens(conj[0]))
 
@@ -313,7 +326,7 @@ func matchCardUpperBound(toks []lexTok, field string) (int, bool) {
 		}
 		if toks[1].text == "≤" || toks[1].text == "<=" {
 			v, ok := parsePosNat(toks[2])
-			if ok {
+			if ok && v < math.MaxInt {
 				return v + 1, true
 			}
 		}
@@ -324,7 +337,7 @@ func matchCardUpperBound(toks []lexTok, field string) (int, bool) {
 		}
 		if toks[1].text == "≥" || toks[1].text == ">=" {
 			v, ok := parsePosNat(toks[0])
-			if ok {
+			if ok && v < math.MaxInt {
 				return v + 1, true
 			}
 		}

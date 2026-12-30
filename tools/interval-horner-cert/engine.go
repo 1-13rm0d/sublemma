@@ -28,9 +28,13 @@ type BoxNode struct {
 
 // CertResult summarizes a verified interval-horner-cert run.
 type CertResult struct {
+	TaylorCertificate *TaylorCertNode `json:"taylor_certificate,omitempty"`
+	TaylorOps         int             `json:"taylor_ops,omitempty"`
+	TaylorComparisons int             `json:"taylor_comparisons,omitempty"`
+	PolyaResult
 	OK                    bool                         `json:"ok"`
 	ID                    string                       `json:"id"`
-	Mode                  string                       `json:"mode"` // "horner", "terms", or "bernstein_positivity"
+	Mode                  string                       `json:"mode"`
 	Sense                 string                       `json:"sense,omitempty"`
 	Strict                bool                         `json:"strict,omitempty"`
 	Relation              string                       `json:"relation,omitempty"`

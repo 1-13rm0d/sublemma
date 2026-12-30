@@ -66,12 +66,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	if spec.Mode == modeBernsteinPositivity {
+	if spec.Mode == modeBernsteinPositivity || spec.Mode == modeTaylor || spec.Mode == modePolya {
 		if *emitPath != "" {
-			fmt.Fprintf(stderr, "emit Lean failed: lean emission is not supported for bernstein_positivity mode\n")
+			fmt.Fprintf(stderr, "emit Lean failed: lean emission is not supported for %s mode\n", spec.Mode)
 			return 2
 		}
-		res, err := VerifyBernstein(spec)
+		verify := VerifyBernstein
+		if spec.Mode != modeBernsteinPositivity {
+			verify = verifyExact
+		}
+		res, err := verify(spec)
 		if err != nil {
 			fmt.Fprintf(stderr, "certificate rejected: %v\n", err)
 			return 1
@@ -85,10 +89,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		} else {
 			var sb strings.Builder
-			fmt.Fprintf(&sb, "interval-horner-cert %s (mode=%s, relation=%s 0, degree=%d, domain=[%s, %s])\n",
-				res.ID, res.Mode, res.Relation, *res.Degree, res.DomainLower, res.DomainUpper)
-			fmt.Fprintf(&sb, "verified=%d/%d, min_bernstein_coeff=%s, ok=%t\n",
-				res.VerifiedCount, len(res.BernsteinSubintervals), res.MinBernsteinCoeff, res.OK)
+			if spec.Mode != modeBernsteinPositivity {
+				fmt.Fprintf(&sb, "interval-horner-cert %s (mode=%s, relation=%s 0) ok=%t\n", res.ID, res.Mode, res.Relation, res.OK)
+			} else {
+				fmt.Fprintf(&sb, "interval-horner-cert %s (mode=%s, relation=%s 0, degree=%d, domain=[%s, %s])\n",
+					res.ID, res.Mode, res.Relation, *res.Degree, res.DomainLower, res.DomainUpper)
+				fmt.Fprintf(&sb, "verified=%d/%d, min_bernstein_coeff=%s, ok=%t\n",
+					res.VerifiedCount, len(res.BernsteinSubintervals), res.MinBernsteinCoeff, res.OK)
+			}
 			if res.Reason != "" {
 				fmt.Fprintf(&sb, "reason: %s\n", res.Reason)
 			}

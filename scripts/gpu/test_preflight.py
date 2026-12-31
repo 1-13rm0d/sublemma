@@ -97,6 +97,20 @@ class PreflightTests(unittest.TestCase):
                     with self.subTest(timeout=timeout), self.assertRaisesRegex(pf.PreflightError, label):
                         check(self.base, timeout_s=timeout)
 
+    def test_userinfo_never_reaches_opener_or_error(self):
+        with patch("urllib.request.build_opener") as opener:
+            for check, label in CHECKS:
+                for info in ("secretUser", ":secretPass", "secretUser:secretPass", "", ":"):
+                    for host in ("host", "[", "host:bad"):
+                        with self.subTest(info=info, host=host):
+                            with self.assertRaisesRegex(pf.PreflightError, label) as caught:
+                                check(f"https://{info}@{host}")
+                            self.assertNotIn("secretUser", str(caught.exception))
+                            self.assertNotIn("secretPass", str(caught.exception))
+            with self.assertRaisesRegex(pf.PreflightError, "lean-worker /healthz"):
+                pf.run_oracle_preflight(self.base, "https://secretUser:secretPass@host")
+            opener.assert_not_called()
+
     def test_cli(self):
         args = ["--vllm-url", self.base, "--lean-worker-url", self.base, "--json"]
         with redirect_stdout(io.StringIO()) as out:

@@ -3,6 +3,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+import run_tests
 
 
 SCRIPT = Path(__file__).with_name("run_tests.py").resolve()
@@ -52,6 +56,19 @@ class RunnerTests(unittest.TestCase):
         result = self.invoke("--pattern", "test_good.py", "--verbose")
         self.assertEqual(result.returncode, 0)
         self.assertIn("captured marker", result.stdout)
+
+    @unittest.skipUnless(run_tests.os.name == "posix", "process groups require POSIX")
+    def test_group_exited_before_kill(self):
+        with patch("run_tests.subprocess.Popen") as popen, patch(
+                "run_tests.os.killpg", side_effect=ProcessLookupError) as kill:
+            proc = popen.return_value.__enter__.return_value
+            proc.pid = 123
+            proc.wait.side_effect = subprocess.TimeoutExpired("test", 2)
+            passed, _, report = run_tests.run_file(
+                self.root / "test.py", SimpleNamespace(verbose=False, timeout=2))
+            kill.assert_called_once_with(proc.pid, run_tests.signal.SIGKILL)
+            self.assertFalse(passed)
+            self.assertIn("Timed out after 2s", report)
 
     def test_timeout(self):
         (self.root / "test_slow.py").write_text(TEST + "        time.sleep(10)\n")

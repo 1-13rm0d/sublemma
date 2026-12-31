@@ -369,6 +369,34 @@ def normalize_loss(weighted_sum, batch_weight, window_weight=None):
     return weighted_sum / denominator
 
 
+def resolve_backbone_and_head(model):
+    """Unwrap DDP and PEFT LoRA, retaining the injected adapter layers."""
+    model = getattr(model, "module", model)
+    if hasattr(model, "get_base_model"):
+        model = model.get_base_model()
+    backbone = getattr(model, "model", None)
+    if backbone is None:
+        backbone = getattr(model, "base_model", None)
+    head = getattr(model, "lm_head", None)
+    if backbone is model or not callable(backbone) or not callable(head):
+        raise ValueError("expected a transformer backbone and lm_head")
+    return backbone, head
+
+
+def sliced_lm_head_loss(hidden, lm_head, inputs, cross_entropy, window_weight=None,
+                        return_outputs=False):
+    targets = inputs["labels"][:, 1:]
+    active = targets != -100
+    rows = hidden[:, :-1][active]
+    if len(rows) == 0:
+        raise ValueError("no active supervised tokens")
+    logits = lm_head(rows)
+    losses = cross_entropy(logits.float(), targets[active], reduction="none")
+    weights = inputs["weights"][:, 1:][active].float()
+    loss = normalize_loss((losses * weights).sum(), weights.sum(), window_weight)
+    return (loss, {"logits": logits}) if return_outputs else loss
+
+
 def configure_checkpointing(model, enabled):
     if enabled:
         model.config.use_cache = False
@@ -379,7 +407,7 @@ def configure_checkpointing(model, enabled):
 def run_torch_training(args):
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
-    from peft import LoraConfig, get_peft_model
+    from peft import LoraConfig, PeftModelForCausalLM
     from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments, set_seed
 
     started = time.monotonic()
@@ -401,7 +429,20 @@ def run_torch_training(args):
         args.base_model, config=cfg, torch_dtype=torch.bfloat16,
         device_map="auto", attn_implementation="sdpa")
     configure_checkpointing(model, args.gradient_checkpointing)
-    model = get_peft_model(model, LoraConfig(
+
+    class PackedLora(PeftModelForCausalLM):
+        # Keep both trainable stages inside the forward wrapped by DDP/Accelerate.
+        def forward(self, *args, packed=None, window_weight=None, return_outputs=False, **kwargs):
+            if packed is None:
+                return super().forward(*args, **kwargs)
+            backbone, head = resolve_backbone_and_head(self)
+            outputs = backbone(*args, **kwargs, use_cache=False, return_dict=True)
+            return sliced_lm_head_loss(outputs.last_hidden_state, head, packed,
+                                       torch.nn.functional.cross_entropy, window_weight,
+                                       return_outputs)
+
+    model = PackedLora(model, LoraConfig(
+        base_model_name_or_path=args.base_model,
         r=args.lora_r, lora_alpha=args.lora_alpha, use_rslora=args.use_rslora,
         lora_dropout=args.lora_dropout, target_modules=args.target_modules.split(','),
         task_type=args.task_type))
@@ -435,15 +476,9 @@ def run_torch_training(args):
             keep = allowed(docs[:, :, None], docs[:, None, :], pos[:, None], pos[None, :])
             mask = torch.zeros_like(keep, dtype=torch.bfloat16)
             mask.masked_fill_(~keep, torch.finfo(mask.dtype).min)
-            outputs = model(input_ids=inputs['input_ids'], position_ids=inputs['position_ids'],
-                            attention_mask=mask[:, None], use_cache=False)
-            targets = inputs['labels'][:, 1:]
-            active = targets != -100
-            weights = supervised_weights(inputs)
-            losses = torch.nn.functional.cross_entropy(
-                outputs.logits[:, :-1][active].float(), targets[active], reduction='none')
-            loss = normalize_loss((losses * weights).sum(), weights.sum(), num_items_in_batch)
-            return (loss, outputs) if return_outputs else loss
+            return model(input_ids=inputs['input_ids'], position_ids=inputs['position_ids'],
+                         attention_mask=mask[:, None], packed=inputs,
+                         window_weight=num_items_in_batch, return_outputs=return_outputs)
 
     targs = TrainingArguments(
         output_dir=args.output_dir,

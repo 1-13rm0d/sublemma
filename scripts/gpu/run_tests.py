@@ -31,7 +31,10 @@ def run_file(path, args):
                     reason = ""
                 except subprocess.TimeoutExpired:
                     if os.name == "posix":
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass  # The group exited after wait timed out.
                     else:
                         proc.kill()
                     passed = False

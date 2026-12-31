@@ -178,6 +178,11 @@ python "${train[@]}" --infotree-jsonl data/info.jsonl --save-coreset run/coreset
 The trainer uses first-fit decreasing (FFD) sequence packing with isolated
 document attention (m66se/mathematical#2775), a weighted CRAIG coreset
 selected with CELF (#2776), and rsLoRA with LoRA+ parameter groups (#2777).
+Wave 4-T3 Stage 0b gathers hidden states where the next label is not
+`-100` before applying `lm_head`. Logits scale with supervised tokens
+instead of packed length. The weighted loss keeps the same accumulation
+window denominator. A batch with no supervised tokens fails.
+
 Only add `--gcs-ckpt-dir "$GCS_CKPT_DIR"` for an authorized GCS destination.
 The rsync runs after successful training. Intermediate checkpoints are local.
 
@@ -260,6 +265,29 @@ generated token IDs unchanged as the prefix of the next raw token-ID
 `prompt` to `/v1/completions`. Append only the new IDs. This avoids chat-template
 re-tokenization and BPE boundary drift across turns, preserving KV prefix
 hits with automatic prefix caching (APC).
+
+## Batched proof ladder
+
+[`ladder_runner.run_ladder`](../scripts/gpu/ladder_runner.py) takes a batch
+of goals, solver callbacks and explicit closer names. Each rung receives
+only the goals left open by earlier rungs.
+
+1. **R0** runs the deterministic Go tier-0 solver.
+2. **R0.5** tries cheap SavedState closers. The runner rejects `field_simp`.
+3. **R1** runs Goedel-8B Arm C0 after oracle preflight. Gittins schedules
+   the waves, ranks active goals and skips abstentions. The cap defaults
+   to four waves per batch. Each wave reports newly certified IDs and
+   positive incremental Wh. A failed preflight aborts the run. A batch
+   closed by R0 and R0.5 skips preflight and GPU work.
+4. **R2** asks Frontier Sketch-and-Descend for checked decompositions of
+   remaining goals, including abstentions. The adapter must verify the
+   sketch against its parent. Pool all subgoals for one pass through
+   R0, R0.5 and R1 with fresh preflight if needed. No further sketches
+   are requested. Only a nonempty sketch with every subgoal certified
+   closes its parent.
+
+Task IDs must be unique across roots and subgoals. The result separates
+root certificates, unresolved root IDs, subgoal certificates and R1 schedules.
 
 ## Local CPU tests
 

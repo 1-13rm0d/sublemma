@@ -305,3 +305,126 @@ class HeadlessTests(unittest.TestCase):
         self.certify.return_value = {"ok": True, "axioms": [], "verdict": "disproof"}
         with self.assertRaises(ValueError):
             self.adapter(goals("a"))
+
+
+class R1BurstGuardTests(unittest.TestCase):
+    def test_config_budget_floor_and_overrides(self):
+        self.assertEqual(ladder.validate_r1_burst_config(ladder.R1BurstConfig()).max_tokens, 2048)
+        self.assertEqual(
+            ladder.validate_r1_burst_config(ladder.R1BurstConfig(max_tokens=4096)).max_tokens, 4096
+        )
+        for bad_tokens in (1, 512, 2047):
+            with self.subTest(max_tokens=bad_tokens), self.assertRaisesRegex(ValueError, "2048"):
+                ladder.validate_r1_burst_config(ladder.R1BurstConfig(max_tokens=bad_tokens))
+        # Explicit non-CoT/prefill overrides permit shorter completions.
+        for override in ({"allow_short_completion": True}, {"prefill_by": True}):
+            cfg = ladder.R1BurstConfig(max_tokens=512, **override)
+            with self.subTest(override=override):
+                self.assertIs(ladder.validate_r1_burst_config(cfg), cfg)
+
+    def test_config_apc_and_type_validation(self):
+        with self.assertRaisesRegex(ValueError, "APC root prefix"):
+            ladder.validate_r1_burst_config(ladder.R1BurstConfig(apc_root_prefix=False))
+        for bad in (None, {}, "config"):
+            with self.subTest(config=bad), self.assertRaises(ValueError):
+                ladder.validate_r1_burst_config(bad)
+        for bad in (0, -1, True, 2048.0, None):
+            with self.subTest(max_tokens=bad), self.assertRaises(ValueError):
+                ladder.validate_r1_burst_config(ladder.R1BurstConfig(max_tokens=bad))
+            with self.subTest(block_bytes=bad), self.assertRaises(ValueError):
+                ladder.validate_r1_burst_config(ladder.R1BurstConfig(block_bytes=bad))
+        for flag in ("apc_root_prefix", "allow_short_completion", "prefill_by"):
+            for bad in (0, 1, "true", None):
+                with self.subTest(flag=flag, bad=bad), self.assertRaises(ValueError):
+                    ladder.validate_r1_burst_config(ladder.R1BurstConfig(**{flag: bad}))
+
+    def test_format_r1_root_prefix_aligns_blocks(self):
+        prompt = "theorem t : True := by"
+        out = ladder.format_r1_root_prefix(prompt)
+        self.assertEqual(out, ladder.gittins_scheduler.format_apc_aligned_root_prefix(prompt))
+        self.assertEqual(len(out.encode("utf-8")) % 64, 0)
+        with self.assertRaisesRegex(ValueError, "APC root prefix"):
+            ladder.format_r1_root_prefix(prompt, config=ladder.R1BurstConfig(apc_root_prefix=False))
+
+    def test_run_ladder_rejects_bad_r1_config_before_solvers(self):
+        solvers = ladder.Solvers(Mock(), Mock(), Mock(), Mock())
+        for bad_cfg in (
+            ladder.R1BurstConfig(max_tokens=512),
+            ladder.R1BurstConfig(apc_root_prefix=False),
+            "bad",
+        ):
+            with self.subTest(r1_config=bad_cfg), self.assertRaises(ValueError):
+                ladder.run_ladder(goals("a"), solvers, closers=("simp",), r1_config=bad_cfg)
+        solvers.tier0.assert_not_called()
+
+    def test_smoke_guard_pass_and_boundaries(self):
+        ok = ladder.check_r1_burst_smoke(
+            [{"finish_reason": "stop"}, {"finish_reason": "length"}],
+            apc_hit_rate=0.5,
+        )
+        self.assertEqual(
+            ok,
+            {"ok": True, "count": 2, "truncated": 1, "truncation_rate": 0.5, "apc_hit_rate": 0.5},
+        )
+        four = [{"finish_reason": "stop"}] * 3 + [{"finish_reason": "length"}]
+        res = ladder.check_r1_burst_smoke(four, apc_hit_rate=0.8988)
+        self.assertEqual(res["count"], 4)
+        self.assertAlmostEqual(res["truncation_rate"], 0.25)
+
+    def test_smoke_guard_aborts_on_truncation_and_apc(self):
+        with self.assertRaisesRegex(ValueError, "finish_reason=='length'"):
+            ladder.check_r1_burst_smoke(
+                [{"finish_reason": "length"}, {"finish_reason": "length"}, {"finish_reason": "stop"}],
+                apc_hit_rate=0.9,
+            )
+        with self.assertRaisesRegex(ValueError, "finish_reason=='length'"):
+            ladder.check_r1_burst_smoke(
+                [{"finish_reason": " length "}, {"finish_reason": "length"}],
+                apc_hit_rate=0.9,
+            )
+        with self.assertRaisesRegex(ValueError, "apc_hit_rate"):
+            ladder.check_r1_burst_smoke(
+                [{"finish_reason": "stop"}, {"finish_reason": "stop"}],
+                apc_hit_rate=0.0743,
+            )
+
+    def test_smoke_guard_fail_closed_inputs(self):
+        valid = [{"finish_reason": "stop"}, {"finish_reason": "stop"}]
+        for bad_results in (
+            [],
+            [{"finish_reason": "stop"}],
+            [{"finish_reason": "stop"}] * 5,
+            "stop",
+            b"stop",
+            {"finish_reason": "stop"},
+            [None, {"finish_reason": "stop"}],
+            [{}, {"finish_reason": "stop"}],
+            [{"finish_reason": ""}, {"finish_reason": "stop"}],
+            [{"finish_reason": "   "}, {"finish_reason": "stop"}],
+            [{"finish_reason": None}, {"finish_reason": "stop"}],
+        ):
+            with self.subTest(results=bad_results), self.assertRaises(ValueError):
+                ladder.check_r1_burst_smoke(bad_results, apc_hit_rate=0.8)
+        for bad_rate in (
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.01,
+            1.01,
+            10**400,
+            True,
+            False,
+            "0.8",
+            None,
+        ):
+            with self.subTest(apc_hit_rate=bad_rate), self.assertRaises(ValueError):
+                ladder.check_r1_burst_smoke(valid, apc_hit_rate=bad_rate)
+            with self.subTest(max_truncation_rate=bad_rate), self.assertRaises(ValueError):
+                ladder.check_r1_burst_smoke(valid, apc_hit_rate=0.8, max_truncation_rate=bad_rate)
+            with self.subTest(min_apc_hit_rate=bad_rate), self.assertRaises(ValueError):
+                ladder.check_r1_burst_smoke(valid, apc_hit_rate=0.8, min_apc_hit_rate=bad_rate)
+        for bad_bounds in ((0, 4), (3, 2), (True, 4), (2, False)):
+            with self.subTest(bounds=bad_bounds), self.assertRaises(ValueError):
+                ladder.check_r1_burst_smoke(
+                    valid, apc_hit_rate=0.8, min_results=bad_bounds[0], max_results=bad_bounds[1]
+                )

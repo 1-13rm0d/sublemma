@@ -278,7 +278,19 @@ disproof stops work on that goal. An empty batch skips all later rungs.
 3. **R1 (Arm C0)** runs Goedel-8B after oracle preflight. Gittins ranks
    active roots and skips abstentions. The default cap is four waves.
    Each wave reports newly certified IDs and positive incremental Wh.
-   A failed preflight aborts the run.
+   A failed preflight aborts the run. `R1BurstConfig` (validated before any
+   solver runs via `validate_r1_burst_config`) enforces `max_tokens >= 2048`
+   for whole-proof `Goedel-Prover-V2-8B` CoT bursts and requires a 16-token
+   block-aligned APC root prefix (`format_r1_root_prefix`, wrapping
+   `gittins_scheduler.format_apc_aligned_root_prefix` with 64-byte blocks)
+   so APC stays high. For raw `/v1/completions` bursts that prefill through
+   `:= by\n` (bypassing CoT chatter) or other explicit non-CoT runs, pass
+   `prefill_by=True` or `allow_short_completion=True` to permit smaller
+   `max_tokens`. Before launching a full burst, pass the first 2–4 decoded
+   results and measured `apc_hit_rate` to `check_r1_burst_smoke`, which
+   aborts with `ValueError` if `finish_reason == "length"` exceeds `50%`
+   or `apc_hit_rate < 50%` (failing closed on empty, invalid, or non-finite
+   inputs).
 4. **R2 (Headless CLI)** receives remaining roots, including abstentions.
    The `sketch` callback can return directly certified IDs or checked
    decompositions. A decomposition adapter must verify each sketch against

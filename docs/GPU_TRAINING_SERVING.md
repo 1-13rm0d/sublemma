@@ -240,6 +240,33 @@ escalates from TERM to KILL after the timeout and removes the file once
 the group is gone. Start the next update only after both checks succeed.
 The second check requires every GPU to report zero MiB by default.
 
+## Before arming the oracle
+
+With vLLM forwarded to local port 8081, use the following IAP mapping for
+an existing remote Lean worker. Keep the tunnel open in a separate terminal.
+
+```bash
+gcloud compute ssh lean-heavy-spot --zone "$LEAN_ZONE" --tunnel-through-iap -- -N -L 18787:127.0.0.1:8787
+```
+
+Run `python3 scripts/gpu/preflight.py --json` before each arm and proceed only
+on exit 0. The standalone check requires HTTP 200 from vLLM `/health` on
+127.0.0.1:8081 and HTTP 200 with a JSON object containing `"ready": true`
+from lean-worker `/healthz` on 127.0.0.1:18787. Redirects and timeouts fail
+the check. Use `--lean-worker-url http://127.0.0.1:8787` for a local worker.
+
+For Qwen3/Goedel multi-turn continuations, send the previous prompt and
+generated token IDs unchanged as the prefix of the next raw token-ID
+`prompt` to `/v1/completions`. Append only the new IDs. This avoids chat-template
+re-tokenization and BPE boundary drift across turns, preserving KV prefix
+hits with automatic prefix caching (APC).
+
+## Local CPU tests
+
+Run `python3 scripts/gpu/run_tests.py` from the repository root. The stdlib
+runner executes `scripts/gpu/test_*.py` in separate processes with six workers
+and a 120-second timeout per file. Use `--verbose` to see passing output too.
+
 ## Evaluate locally
 
 Use plain OpenAI `/v1/chat/completions` with Arm 3 serving and no vLLM-only

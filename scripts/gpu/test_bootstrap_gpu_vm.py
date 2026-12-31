@@ -90,3 +90,252 @@ echo created
                 self.invoke(status=2, **env)
                 self.assertEqual(self.calls, [])
                 self.assertEqual(self.invoke("--dry-run", status=2, **env).stdout, "")
+
+    def test_prebaked_image_flags(self):
+        cases = [
+            (dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="sublemma-l4-serve-v1"),
+             ["--image-project=project", "--image=sublemma-l4-serve-v1"]),
+            (dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="sublemma-l4-serve-v1",
+                  PREBAKED_IMAGE_PROJECT="img-proj"),
+             ["--image-project=img-proj", "--image=sublemma-l4-serve-v1"]),
+            (dict(GCP_ZONE="us-central1-a",
+                  PREBAKED_IMAGE="projects/img-proj/global/images/sublemma-l4-serve-v1"),
+             ["--image=projects/img-proj/global/images/sublemma-l4-serve-v1"]),
+            (dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE_FAMILY="sublemma-l4-serve"),
+             ["--image-project=project", "--image-family=sublemma-l4-serve"]),
+            (dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE_FAMILY="sublemma-l4-serve",
+                  PREBAKED_IMAGE_PROJECT="img-proj"),
+             ["--image-project=img-proj", "--image-family=sublemma-l4-serve"]),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                preview = self.invoke("--dry-run", **env)
+                argv = shlex.split(preview.stdout.strip())
+                self.assertIn("--provisioning-model=STANDARD", argv)
+                self.assertIn("--maintenance-policy=TERMINATE", argv)
+                for flag in expected:
+                    self.assertIn(flag, argv)
+                self.assertNotIn("--image-family=pytorch-2-9-cu129-ubuntu-2404-nvidia-580", argv)
+                if "PREBAKED_IMAGE" in env and env["PREBAKED_IMAGE"].startswith("projects/"):
+                    self.assertFalse(any(a.startswith("--image-project=") for a in argv))
+
+    def test_prebaked_image_validation(self):
+        bad_cases = [
+            dict(GCP_ZONE="us-central1-a", GCP_PROJECT="BAD_PROJECT"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="img-a", PREBAKED_IMAGE_FAMILY="fam-a"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE_PROJECT="img-proj"),
+            dict(GCP_ZONE="us-central1-a",
+                 PREBAKED_IMAGE="projects/img-proj/global/images/img-a",
+                 PREBAKED_IMAGE_PROJECT="img-proj"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="BAD_NAME"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="projects/bad/other/img-a"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE_FAMILY="BAD_FAMILY"),
+            dict(GCP_ZONE="us-central1-a", PREBAKED_IMAGE="img-a", PREBAKED_IMAGE_PROJECT="-bad"),
+        ]
+        for env in bad_cases:
+            with self.subTest(env=env):
+                self.invoke("--dry-run", status=2, **env)
+                self.assertEqual(self.calls, [])
+
+
+class PullModelTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.local_dir = self.root / "model"
+        self.gcs_log = self.root / "gcloud_calls"
+        self.hf_log = self.root / "hf_calls"
+        self.src_dir = self.root / "gcs_src"
+        self.src_dir.mkdir()
+
+        gcloud_mock = self.root / "gcloud"
+        gcloud_mock.write_text("""#!/bin/bash
+printf '%q ' "$@" >> "$GCLOUD_LOG"
+echo >> "$GCLOUD_LOG"
+if [[ "${GCLOUD_FAIL:-0}" == "1" ]]; then
+    echo "ERROR: object not found" >&2
+    exit 1
+fi
+if [[ "$1" == "storage" && "$2" == "rsync" && -d "${GCS_FIXTURE_DIR:-}" ]]; then
+    cp -a "$GCS_FIXTURE_DIR/." "$5/"
+fi
+""")
+        gcloud_mock.chmod(0o700)
+
+        hf_mock = self.root / "huggingface-cli"
+        hf_mock.write_text("""#!/bin/bash
+printf '%q ' "$@" >> "$HF_LOG"
+echo >> "$HF_LOG"
+if [[ "${HF_FAIL:-0}" == "1" ]]; then
+    echo "hf error" >&2
+    exit 1
+fi
+""")
+        hf_mock.chmod(0o700)
+
+    def write_fixture(self, files, manifest=None):
+        import hashlib
+        for rel, data in files.items():
+            target = self.src_dir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        if manifest is None:
+            lines = [f"{hashlib.sha256(data).hexdigest()}  {rel}"
+                     for rel, data in sorted(files.items())]
+            (self.src_dir / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+        elif manifest != "OMIT":
+            (self.src_dir / "SHA256SUMS").write_text(manifest)
+
+    def invoke(self, *flags, status=0, **env):
+        self.gcs_log.write_text("")
+        self.hf_log.write_text("")
+        defaults = dict(
+            PATH=f"{self.root}:{os.environ['PATH']}",
+            GCLOUD_LOG=str(self.gcs_log),
+            HF_LOG=str(self.hf_log),
+            GCS_FIXTURE_DIR=str(self.src_dir),
+            MODEL_LOCAL_DIR=str(self.local_dir),
+        )
+        result = subprocess.run([SCRIPT, "--pull-model", *flags], cwd=self.root,
+                                capture_output=True, text=True, env=defaults | env, timeout=10)
+        self.assertEqual(result.returncode, status, result)
+        self.gcs_calls = [shlex.split(line) for line in self.gcs_log.read_text().splitlines()]
+        self.hf_calls = [shlex.split(line) for line in self.hf_log.read_text().splitlines()]
+        return result
+
+    def test_dry_run_gcs_and_bucket_normalization(self):
+        res = self.invoke("--dry-run", SUBLEMMA_MODELS_BUCKET="gs://my-models-bucket/")
+        self.assertEqual(self.gcs_calls, [])
+        self.assertEqual(self.hf_calls, [])
+        self.assertIn("gs://my-models-bucket/models/Goedel-Prover-V2-8B", res.stdout)
+        self.assertIn("sha256sum -c --strict", res.stdout)
+        self.assertNotIn("huggingface-cli", res.stdout)
+
+        res2 = self.invoke("--dry-run", MODEL_GCS_URI="gs://my-models-bucket/custom/prefix/",
+                           ALLOW_HF_FALLBACK="1", HF_REVISION="abc123")
+        self.assertIn("gs://my-models-bucket/custom/prefix", res2.stdout)
+        self.assertIn("huggingface-cli", res2.stdout)
+        self.assertIn("abc123", res2.stdout)
+
+    def test_pull_model_gcs_valid_sha256(self):
+        self.write_fixture({
+            "config.json": b'{"model_type": "qwen2"}\n',
+            "nested/weights.bin": b"hello-weights",
+        })
+        res = self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket")
+        self.assertEqual(len(self.gcs_calls), 1)
+        self.assertEqual(self.gcs_calls[0][:3], ["storage", "rsync", "-r"])
+        self.assertEqual(self.gcs_calls[0][3], "gs://my-models-bucket/models/Goedel-Prover-V2-8B")
+        self.assertEqual(self.hf_calls, [])
+        self.assertIn("config.json: OK", res.stdout)
+        self.assertIn("nested/weights.bin: OK", res.stdout)
+
+    def test_pull_model_sha256_fail_closed_no_hf_fallback(self):
+        import hashlib
+        import shutil
+        good_hash = hashlib.sha256(b"good").hexdigest()
+        bad_hash = "0" * 64
+        cases = [
+            ("missing", "OMIT"),
+            ("empty", ""),
+            ("mismatch", f"{bad_hash}  config.json\n"),
+            ("missing_file", f"{good_hash}  nonexistent.bin\n"),
+            ("malformed", "not-a-valid-line\n"),
+            ("traversal", f"{good_hash}  ../escape\n"),
+            ("dot_prefix", f"{good_hash}  ./config.json\n"),
+            ("dot_self_ref", f"{good_hash}  ./SHA256SUMS\n"),
+            ("crlf", f"{good_hash}  config.json\r\n"),
+            ("absolute", f"{good_hash}  /etc/passwd\n"),
+            ("self_ref", f"{good_hash}  SHA256SUMS\n"),
+            ("duplicate", f"{good_hash}  config.json\n{good_hash}  config.json\n"),
+            ("blank_line", f"{good_hash}  config.json\n\n"),
+        ]
+        for label, manifest in cases:
+            with self.subTest(case=label):
+                if self.local_dir.exists():
+                    shutil.rmtree(self.local_dir)
+                if (self.src_dir / "SHA256SUMS").exists():
+                    (self.src_dir / "SHA256SUMS").unlink()
+                self.write_fixture({"config.json": b"good"}, manifest=manifest)
+                self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket",
+                            ALLOW_HF_FALLBACK="1", status=2)
+                self.assertEqual(len(self.gcs_calls), 1)
+                self.assertEqual(self.hf_calls, [])
+
+    def test_pull_model_symlink_rejected(self):
+        import hashlib
+        import shutil
+        target = self.root / "real_sums"
+        target.write_text("0" * 64 + "  config.json\n")
+        self.write_fixture({"config.json": b"good"})
+        (self.src_dir / "SHA256SUMS").unlink()
+        (self.src_dir / "SHA256SUMS").symlink_to(target)
+        self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket", ALLOW_HF_FALLBACK="1", status=2)
+        self.assertEqual(self.hf_calls, [])
+
+        # Symlinked model file
+        shutil.rmtree(self.local_dir)
+        shutil.rmtree(self.src_dir)
+        self.src_dir.mkdir()
+        real_file = self.root / "real_model.bin"
+        real_file.write_bytes(b"real")
+        (self.src_dir / "model.bin").symlink_to(real_file)
+        (self.src_dir / "SHA256SUMS").write_text(f"{hashlib.sha256(b'real').hexdigest()}  model.bin\n")
+        self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket", ALLOW_HF_FALLBACK="1", status=2)
+        self.assertEqual(self.hf_calls, [])
+
+        # Symlinked parent directory
+        shutil.rmtree(self.local_dir)
+        shutil.rmtree(self.src_dir)
+        self.src_dir.mkdir()
+        real_dir = self.root / "real_sub"
+        real_dir.mkdir()
+        (real_dir / "model.bin").write_bytes(b"real")
+        (self.src_dir / "sub").symlink_to(real_dir)
+        (self.src_dir / "SHA256SUMS").write_text(f"{hashlib.sha256(b'real').hexdigest()}  sub/model.bin\n")
+        self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket", ALLOW_HF_FALLBACK="1", status=2)
+        self.assertEqual(self.hf_calls, [])
+
+    def test_pull_model_rejects_dot_segments(self):
+        for env in (
+            dict(SUBLEMMA_MODELS_BUCKET="my-models-bucket", MODEL_REPO="org/.."),
+            dict(SUBLEMMA_MODELS_BUCKET="my-models-bucket", MODEL_REPO="./model"),
+            dict(MODEL_GCS_URI="gs://my-models-bucket/a/../b"),
+            dict(MODEL_GCS_URI="gs://my-models-bucket/a/./b"),
+        ):
+            with self.subTest(env=env):
+                self.invoke("--dry-run", status=2, **env)
+                self.assertEqual(self.gcs_calls, [])
+                self.assertEqual(self.hf_calls, [])
+
+    def test_pull_model_gcs_failure_fallback(self):
+        self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket", GCLOUD_FAIL="1", status=2)
+        self.assertEqual(len(self.gcs_calls), 1)
+        self.assertEqual(self.hf_calls, [])
+
+        res = self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket", GCLOUD_FAIL="1",
+                          ALLOW_HF_FALLBACK="1", HF_REVISION="main")
+        self.assertEqual(len(self.gcs_calls), 1)
+        self.assertEqual(self.hf_calls, [[
+            "download", "Goedel-LM/Goedel-Prover-V2-8B",
+            "--local-dir", str(self.local_dir), "--revision", "main",
+        ]])
+        self.assertIn("falling back to HuggingFace", res.stderr)
+
+    def test_pull_model_no_gcs_uri(self):
+        self.invoke(status=2)
+        self.assertEqual(self.gcs_calls, [])
+        self.assertEqual(self.hf_calls, [])
+
+        self.invoke(ALLOW_HF_FALLBACK="1", MODEL_REPO="Goedel-LM/Goedel-Prover-V2-8B")
+        self.assertEqual(self.gcs_calls, [])
+        self.assertEqual(self.hf_calls, [[
+            "download", "Goedel-LM/Goedel-Prover-V2-8B", "--local-dir", str(self.local_dir),
+        ]])
+
+    def test_pull_model_rejects_spot(self):
+        self.invoke("--dry-run", SUBLEMMA_MODELS_BUCKET="my-models-bucket",
+                    USE_SPOT="1", status=2)
+        self.assertEqual(self.gcs_calls, [])
+        self.assertEqual(self.hf_calls, [])

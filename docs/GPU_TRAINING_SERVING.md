@@ -151,6 +151,71 @@ gcloud compute scp --project="$GCP_PROJECT" --zone="$GCP_ZONE" \
 gcloud compute ssh "${gpu[@]}" -- -L 8081:127.0.0.1:8081
 ```
 
+## Fast L4 cold start (GCS cache and prebaked image)
+
+To cut ephemeral `1×` Standard L4 cold start from **~12 min** (`~8 min` for
+`pip install vllm` + unauthenticated 16 GiB HuggingFace download, `~4 min`
+for vLLM startup) toward **~2 min**, mirror model weights to GCS with a
+verified `SHA256SUMS` manifest and boot from a versioned prebaked serve-env
+disk image (preinstalled vLLM venv, no model weights baked into the image).
+Keep all VMs **Standard on-demand only**.
+
+1. **Mirror weights to GCS (one-time per model revision).** Export
+   `SUBLEMMA_MODELS_BUCKET` (or `MODEL_GCS_URI`) and optional `HF_REVISION`,
+   then preview and run:
+
+   ```bash
+   scripts/gpu/mirror_model_gcs.sh --mirror-model --dry-run
+   scripts/gpu/mirror_model_gcs.sh --mirror-model
+   ```
+
+   Defaults to `MODEL_REPO=Goedel-LM/Goedel-Prover-V2-8B` and uploads to
+   `gs://$SUBLEMMA_MODELS_BUCKET/models/Goedel-Prover-V2-8B` with a
+   deterministic sorted `SHA256SUMS` manifest (excluding `.git` and `.cache`).
+   Use `SKIP_DOWNLOAD=1` with `STAGING_DIR` to re-hash and rsync an existing
+   local copy.
+
+2. **Build a versioned prebaked L4 serve-env image.** Export `GCP_PROJECT`
+   and `GCP_ZONE` (or comma-separated `GCP_ZONES`), then preview and run:
+
+   ```bash
+   IMAGE_VERSION=20261231 scripts/gpu/mirror_model_gcs.sh --prebake-image --dry-run
+   IMAGE_VERSION=20261231 scripts/gpu/mirror_model_gcs.sh --prebake-image
+   ```
+
+   This provisions a temporary Standard L4 builder VM, installs Triton
+   headers and vLLM under `VENV_ROOT/serve` (default
+   `/opt/sublemma-venvs/serve`), creates the versioned image (default
+   `sublemma-l4-serve-v<IMAGE_VERSION>`, family `sublemma-l4-serve`), and
+   deletes the builder VM (including on failure via an `EXIT` trap).
+
+3. **Provision from the prebaked image and pull verified weights.**
+
+   ```bash
+   # Use either PREBAKED_IMAGE_FAMILY or an explicit PREBAKED_IMAGE
+   PREBAKED_IMAGE_FAMILY=sublemma-l4-serve \
+     scripts/gpu/bootstrap_gpu_vm.sh --provision --dry-run
+   PREBAKED_IMAGE_FAMILY=sublemma-l4-serve \
+     scripts/gpu/bootstrap_gpu_vm.sh --provision
+   # Set PREBAKED_IMAGE_PROJECT if the image lives in a separate project.
+
+   # On the VM (replaces `pip install vllm` and unauthenticated HF download):
+   MODEL_LOCAL_DIR="$HOME/models/Goedel-Prover-V2-8B" \
+     SUBLEMMA_MODELS_BUCKET="$SUBLEMMA_MODELS_BUCKET" \
+     scripts/gpu/bootstrap_gpu_vm.sh --pull-model --dry-run
+   MODEL_LOCAL_DIR="$HOME/models/Goedel-Prover-V2-8B" \
+     SUBLEMMA_MODELS_BUCKET="$SUBLEMMA_MODELS_BUCKET" \
+     scripts/gpu/bootstrap_gpu_vm.sh --pull-model
+   ```
+
+   `--pull-model` verifies `SHA256SUMS` strictly (rejecting missing, empty,
+   symlinked, malformed, duplicate, or traversal entries and any hash
+   mismatch) and **never** falls back to HuggingFace on a checksum or
+   manifest failure. Set `ALLOW_HF_FALLBACK=1` only when you want explicit
+   fallback to HuggingFace if GCS rsync itself fails or no GCS URI is
+   configured. Live L4 boot-to-`/health` latency verification and teardown
+   audit are tracked as post-merge validation under #221.
+
 ## On the GPU VM
 
 Wait for driver installation. Bootstrap installs `python3.12-dev` for

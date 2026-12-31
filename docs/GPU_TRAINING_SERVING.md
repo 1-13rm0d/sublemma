@@ -270,24 +270,46 @@ hits with automatic prefix caching (APC).
 
 [`ladder_runner.run_ladder`](../scripts/gpu/ladder_runner.py) takes a batch
 of goals, solver callbacks and explicit closer names. Each rung receives
-only the goals left open by earlier rungs.
+only the goals left open by earlier rungs. The first certified proof or
+disproof stops work on that goal. An empty batch skips all later rungs.
 
 1. **R0** runs the deterministic Go tier-0 solver.
 2. **R0.5** tries cheap SavedState closers. The runner rejects `field_simp`.
-3. **R1** runs Goedel-8B Arm C0 after oracle preflight. Gittins schedules
-   the waves, ranks active goals and skips abstentions. The cap defaults
-   to four waves per batch. Each wave reports newly certified IDs and
-   positive incremental Wh. A failed preflight aborts the run. A batch
-   closed by R0 and R0.5 skips preflight and GPU work.
-4. **R2** asks Frontier Sketch-and-Descend for checked decompositions of
-   remaining goals, including abstentions. The adapter must verify the
-   sketch against its parent. Pool all subgoals for one pass through
-   R0, R0.5 and R1 with fresh preflight if needed. No further sketches
-   are requested. Only a nonempty sketch with every subgoal certified
-   closes its parent.
+3. **R1 (Arm C0)** runs Goedel-8B after oracle preflight. Gittins ranks
+   active roots and skips abstentions. The default cap is four waves.
+   Each wave reports newly certified IDs and positive incremental Wh.
+   A failed preflight aborts the run.
+4. **R2 (Headless CLI)** receives remaining roots, including abstentions.
+   The `sketch` callback can return directly certified IDs or checked
+   decompositions. A decomposition adapter must verify each sketch against
+   its parent. Pooled subgoals run through **R0 → R0.5 only**, with no
+   second preflight or Arm C0 call. Only a nonempty sketch with every
+   subgoal certified closes its parent at R2.
+5. **R3 (Deep Research)** uses the optional injected `escalate_r3` hook
+   for Professor TTWJ + Prize Student + Moonknight. It receives only hard
+   or open bottlenecks surviving R2 and returns newly certified root IDs.
+   Without a hook, those roots remain unsolved.
+
+W5-T1 falsified R2b frozen Goedel-8B leaf descent. It closed 0/14 leaves
+and wasted +0.975 Wh. Omitting R2b raised efficiency to 2.3543 Pf/Wh.
+
+For direct candidates, set `sketch=make_headless_cli_r2_adapter(certify=certify)`.
+The adapter runs `codex exec -s workspace-write` (never `--full-auto`) with
+the target statement and context inline on stdin as JSON. Each goal includes
+`task_id`, `header_prefix`, `cohort` and `family`. Stdout must be a JSON array
+of objects with `task_id`, `verdict` (proof or disproof) and `candidate`
+(Lean term). Omit unresolved goals, returning `[]` to abstain on the batch.
+
+The injected `certify(goal, verdict, candidate)` must check the term against
+the original goal and requested verdict via `/certify`. The adapter requires
+literal `ok: true`, a matching verdict if present, and an explicit axiom
+list or tuple containing only `propext`, `Classical.choice` and `Quot.sound`.
+Execution failure, timeout, invalid output, captured stdout over 1 MiB or a
+rejected certificate aborts the batch with `ValueError`.
 
 Task IDs must be unique across roots and subgoals. The result separates
-root certificates, unresolved root IDs, subgoal certificates and R1 schedules.
+root certificates, unresolved root IDs, subgoal certificates and the
+optional root R1 schedule.
 
 ## Local CPU tests
 

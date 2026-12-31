@@ -5,11 +5,45 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import train_lora as train
 
 
 class TrainTests(unittest.TestCase):
+    def parse_training(self, *flags):
+        with mock.patch.object(sys, "argv", ["train", *flags]), mock.patch.object(
+                train, "run_torch_training") as run:
+            train.main()
+            return run.call_args.args[0]
+
+    def test_checkpointing(self):
+        for flags in ([], ["--gradient-checkpointing"]):
+            args = self.parse_training(*flags)
+            model = mock.Mock()
+            model.config.use_cache = True
+            train.configure_checkpointing(model, args.gradient_checkpointing)
+            self.assertIs(model.config.use_cache, not flags)
+            self.assertEqual(model.mock_calls, [
+                mock.call.gradient_checkpointing_enable(),
+                mock.call.enable_input_require_grads(),
+            ] if flags else [])
+
+    def test_8b_profile(self):
+        args = self.parse_training()
+        cfg = mock.Mock(hidden_size=4096, intermediate_size=12288)
+        self.assertEqual(train.resolve_profile(args, cfg), "8b")
+        args.base_model = "Goedel-Prover-V2-8B"
+        cfg.hidden_size = 0
+        self.assertEqual(train.resolve_profile(args, cfg), "8b")
+        explicit = self.parse_training("--loraplus-profile", "8b")
+        self.assertEqual(train.resolve_profile(explicit, cfg), "8b")
+        params = [(name, mock.Mock(requires_grad=True)) for name in ("lora_A", "lora_B")]
+        groups = train.build_loraplus_param_groups(params, "8b", base_lr=0.008)
+        self.assertEqual({g["name"]: g["lr"] for g in groups},
+                         {"lora_A": 0.001, "lora_B": 0.008})
+        train.smoke_groups()
+
     def test_smoke_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

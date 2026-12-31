@@ -23,7 +23,7 @@ QUERY = ["--query-gpu=memory.used", "--format=csv,noheader,nounits"]
 
 class ServeTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=SCRIPT.parent)
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.pid = self.root / "server.pid"

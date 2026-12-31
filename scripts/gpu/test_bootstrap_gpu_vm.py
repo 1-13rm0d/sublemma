@@ -12,7 +12,7 @@ ZONES = "us-central1-a,us-central1-b,us-central1-c"
 
 class ProvisionTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=SCRIPT.parent)
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         mock = self.root / "gcloud"
@@ -37,6 +37,11 @@ echo created
         self.assertEqual(result.returncode, status, result)
         self.calls = [["gcloud", *shlex.split(line)] for line in calls.read_text().splitlines()]
         return result
+
+    def test_bootstrap_transformers_floor(self):
+        result = subprocess.run([SCRIPT, "--bootstrap", "--dry-run"], cwd=self.root,
+                                capture_output=True, text=True, check=True, timeout=5)
+        self.assertIn("transformers>=4.51.3", shlex.split(result.stdout))
 
     def test_dry_run_matches_live(self):
         for env in (dict(GCP_ZONE="us-central1-a"), dict(GCP_ZONE="us-central1-a", GCP_ZONES=""),

@@ -210,6 +210,7 @@ def build_loraplus_param_groups(named_params, profile, base_lr=2e-4, weight_deca
     rates = {'1.5b': dict(lora_B=base_lr, lora_A_hidden=base_lr / 6,
                           lora_A_down=base_lr * (43 / 280)),
              '3b': dict(lora_B=base_lr, lora_A=base_lr / 8),
+             '8b': dict(lora_B=base_lr, lora_A=base_lr / 8),
              'off': dict(all=base_lr)}[profile]
     groups = {key: dict(name=key, params=[], lr=lr, weight_decay=weight_decay)
               for key, lr in rates.items()}
@@ -227,7 +228,7 @@ def build_loraplus_param_groups(named_params, profile, base_lr=2e-4, weight_deca
             raise ValueError(f"Unassigned or ambiguous parameter {name}")
         elif 'lora_B' in parts:
             key = 'lora_B'
-        elif profile == '3b':
+        elif profile in ('3b', '8b'):
             key = 'lora_A'
         else:
             key = 'lora_A_down' if 'down_proj' in parts else 'lora_A_hidden'
@@ -240,10 +241,10 @@ def build_loraplus_param_groups(named_params, profile, base_lr=2e-4, weight_deca
 def resolve_profile(args, cfg):
     if args.loraplus_profile != 'auto':
         return args.loraplus_profile
-    for name, dims in [('1.5b', (1536, 8960)), ('3b', (2048, 11008))]:
+    for name, dims in [('1.5b', (1536, 8960)), ('3b', (2048, 11008)), ('8b', (4096, 12288))]:
         if (cfg.hidden_size, cfg.intermediate_size) == dims:
             return name
-    for name in ('1.5b', '3b'):
+    for name in ('1.5b', '3b', '8b'):
         if name in args.base_model.lower():
             return name
     raise ValueError("Unknown model dimensions, specify --loraplus-profile")
@@ -368,6 +369,13 @@ def normalize_loss(weighted_sum, batch_weight, window_weight=None):
     return weighted_sum / denominator
 
 
+def configure_checkpointing(model, enabled):
+    if enabled:
+        model.config.use_cache = False
+        model.gradient_checkpointing_enable()
+        model.enable_input_require_grads()
+
+
 def run_torch_training(args):
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
@@ -385,13 +393,14 @@ def run_torch_training(args):
     print(json.dumps(metrics), flush=True)
     write_json(out / 'metrics.json', metrics)
 
-    # 4.49 Qwen constructors don't accept a use_kernels keyword.
+    # Older Qwen constructors don't accept a use_kernels keyword.
     cfg = AutoConfig.from_pretrained(args.base_model)
     cfg.use_kernels = False
     profile = resolve_profile(args, cfg)
     model = AutoModelForCausalLM.from_pretrained(
         args.base_model, config=cfg, torch_dtype=torch.bfloat16,
         device_map="auto", attn_implementation="sdpa")
+    configure_checkpointing(model, args.gradient_checkpointing)
     model = get_peft_model(model, LoraConfig(
         r=args.lora_r, lora_alpha=args.lora_alpha, use_rslora=args.use_rslora,
         lora_dropout=args.lora_dropout, target_modules=args.target_modules.split(','),
@@ -566,14 +575,14 @@ def smoke_groups():
     params = [(f'{proj}.lora_{side}.default.weight', Param())
               for proj in ('q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj')
               for side in 'AB']
-    for profile in ('1.5b', '3b'):
+    for profile in ('1.5b', '3b', '8b'):
         groups = build_loraplus_param_groups(params, profile)
         assert len(groups) == (3 if profile == '1.5b' else 2)
         rates = {p: g['lr'] for g in groups for p in g['params']}
         assert len(rates) == sum(len(g['params']) for g in groups) == len(params)
         for name, p in params:
             expected = 2e-4 if 'lora_B' in name else (
-                2.5e-5 if profile == '3b' else 43/1400000 if 'down_proj' in name else 1/30000)
+                2.5e-5 if profile in ('3b', '8b') else 43/1400000 if 'down_proj' in name else 1/30000)
             assert rates[p] == expected
         for bad in [params[0], ('unassigned', Param())]:
             try:
@@ -715,7 +724,8 @@ def main():
     ap.add_argument("--use-rslora", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--target-modules", default="q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj")
     ap.add_argument("--task-type", default="CAUSAL_LM")
-    ap.add_argument("--loraplus-profile", choices=["auto", "3b", "1.5b", "off"], default="auto")
+    ap.add_argument("--gradient-checkpointing", action="store_true")
+    ap.add_argument("--loraplus-profile", choices=["auto", "8b", "3b", "1.5b", "off"], default="auto")
     ap.add_argument("--craig-coreset", action=argparse.BooleanOptionalAction)
     ap.add_argument("--craig-budget", type=float, default=0.25)
     ap.add_argument("--craig-pool-size", type=int, default=12000)

@@ -28,6 +28,7 @@ def _endpoint(base, path, timeout_s):
         raise ValueError("invalid URL or whitespace/control character")
     parts = urllib.parse.urlsplit(base)
     if (parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username is not None or parts.password is not None
             or parts.port == 0 or parts.netloc.endswith(":") or "\\" in parts.netloc):
         raise ValueError("expected HTTP(S) URL with a hostname and valid port")
     if (isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float))
@@ -38,10 +39,18 @@ def _endpoint(base, path, timeout_s):
     return parts._replace(fragment="").geturl()
 
 
+def _validated_endpoint(service, path, url, timeout_s):
+    try:
+        return _endpoint(url, path, timeout_s)
+    except (ValueError, OverflowError):
+        # Even parser diagnostics can contain fragments of an untrusted URL.
+        raise PreflightError(f"{service} {path}: invalid endpoint or timeout") from None
+
+
 def _get(service, path, url, timeout_s):
     label = f"{service} {path}"
+    url = _validated_endpoint(service, path, url, timeout_s)
     try:
-        url = _endpoint(url, path, timeout_s)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(url, timeout=timeout_s) as response:
             if response.status != 200:
@@ -82,6 +91,9 @@ def check_lean_worker_healthz(lean_worker_url: str, *, timeout_s: float = 5.0) -
 
 
 def run_oracle_preflight(vllm_url: str, lean_worker_url: str, *, timeout_s: float = 5.0) -> dict:
+    # Validate both endpoints before contacting either service.
+    _validated_endpoint("vLLM", "/health", vllm_url, timeout_s)
+    _validated_endpoint("lean-worker", "/healthz", lean_worker_url, timeout_s)
     return {
         "vllm": check_vllm_health(vllm_url, timeout_s=timeout_s),
         "lean_worker": check_lean_worker_healthz(lean_worker_url, timeout_s=timeout_s),

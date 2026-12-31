@@ -1,4 +1,5 @@
 import ctypes
+import errno
 import os
 from pathlib import Path
 import shlex
@@ -265,7 +266,13 @@ while True:
                                    "--poll-interval", "0.02"], env=self.env) as stop:
                 end = time.monotonic() + 5
                 while time.monotonic() < end and len(statuses) < 2:
-                    pid, status = os.waitpid(-leader, os.WNOHANG)
+                    try:
+                        pid, status = os.waitpid(-leader, os.WNOHANG)
+                    except ChildProcessError as exc:
+                        if exc.errno != errno.ECHILD:
+                            raise
+                        time.sleep(0.01)
+                        continue
                     if pid:
                         statuses[pid] = os.waitstatus_to_exitcode(status)
                     else:

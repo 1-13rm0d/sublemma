@@ -121,8 +121,11 @@ and chat template. Drop prompts longer than `max_model_len - max_tokens`
 (3,584 tokens for 4,096 and 512). Record HTTP 400s and timeouts per prompt
 and continue with the remaining prompts.
 
-Prepare train and validation JSONL with `prompt` and `completion` fields,
-plus InfoTree rows with `goals_before` and `tactic`. Keep test rows local.
+Prepare SFT train and validation JSONL rows with exactly the keys
+`{"prompt", "completion"}` or `{"failed_code", "repaired_code"}` and no extra
+keys. InfoTree rows require `goals_before` and `tactic`; the only optional keys
+are `goals_after`, `module`, `decl_name`, `constants_used`, `line`, `col`, and
+`sha256`. Keep test rows local.
 Export `GCP_PROJECT`, `GCP_ZONE`, a unique `VM_NAME`, and `INFOTREE_JSONL`
 pointing to the local InfoTree file. Use an authenticated gcloud CLI and
 check L4 quota and image availability in the selected zone.
@@ -280,14 +283,30 @@ enforces fail-closed lexical pure-math hygiene and bounded strict JSONL
 ingestion across `--train-jsonl`, `--val-jsonl`, `--infotree-jsonl`, and
 `--load-coreset` before tokenization (rejecting platform-coupled namespaces
 such as `Definitions.*`, `Def_*` identifiers, desk markers, prohibited
-completion tokens, and malformed/oversized inputs). `--load-coreset` requires
-all 8 `_metadata` keys (`seed`, `max_seq_len`, `ratio`, `pad`, `craig_coreset`,
-`craig_budget`, `dataset_sha256`, and all 7 `stats` fields) matching the active
-training settings and producer sample-size bounds; older coreset files lacking
-those fields must be regenerated. `--save-coreset` publishes atomically without
-overwrite using Linux `O_TMPFILE` and `/proc/self/fd` descriptor-pinned
-linking, and fails closed on filesystems or platforms lacking those primitives
-or when a destination already exists.
+completion tokens, and malformed/oversized inputs).
+
+SFT train and validation rows must contain exactly the keys
+`{"prompt", "completion"}` or `{"failed_code", "repaired_code"}`, with no
+extra keys. InfoTree rows require `goals_before` and `tactic` and allow only
+these optional keys: `goals_after`, `module`, `decl_name`, `constants_used`,
+`line`, `col`, and `sha256`. The `tactic-mine` exporter may use an empty
+`goals_after` list for a closing tactic. Post-tactic goals are subject to the
+same pure-math hygiene checks as pre-tactic goals.
+
+`--load-coreset` requires all 8 `_metadata` keys (`seed`, `max_seq_len`,
+`ratio`, `pad`, `craig_coreset`, `craig_budget`, `dataset_sha256`, and `stats`)
+and all 7 `stats` fields matching the active training settings and producer
+sample-size bounds. If an older coreset lacks required metadata fields, leave
+the existing coreset and the interrupted run's output/checkpoint directory
+untouched. Regenerate with a separate `--output-dir` (e.g., `--output-dir
+run-regen`) and a new `--save-coreset` path. Stop that run once the coreset
+is written. Compare the old and new `_metadata.dataset_sha256` values before
+resuming. If they match, pass the regenerated coreset path to `--load-coreset`
+alongside `--resume-from-checkpoint`. If they differ or the old digest is
+unavailable, restart training instead of resuming. `--save-coreset` publishes atomically without overwrite
+using Linux `O_TMPFILE` and `/proc/self/fd` descriptor-pinned linking, and
+fails closed on filesystems or platforms lacking those primitives or when a
+destination already exists.
 
 Check the dataset digest, resumed global step and loss history against an
 uninterrupted reference with identical seed, inputs and versions. Compare

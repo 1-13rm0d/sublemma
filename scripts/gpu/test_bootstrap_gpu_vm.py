@@ -58,6 +58,7 @@ echo created
                 self.assertEqual(call[:5], ["gcloud", "compute", "instances", "create", "gpu"])
                 self.assertIn("--provisioning-model=STANDARD", call)
                 self.assertIn("--image-family=test family", call)
+                self.assertFalse(any(arg.startswith("--billing-project") for arg in call))
 
     def test_capacity_only(self):
         for error in ("RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
@@ -67,6 +68,37 @@ echo created
         result = self.invoke(GCP_ZONES=ZONES, status=17)
         self.assertEqual(len(self.calls), 3)
         self.assertIn("capacity exhausted in all zones", result.stderr)
+
+    def test_missing_g2_fallback_and_fatal_errors(self):
+        missing = "Machine type with name 'g2-standard-4' does not exist in zone 'us-east4-b'"
+        env = dict(SUCCESS="us-central1-b",
+                   GCP_ZONES="us-east4-b,us-central1-b", BILLING_PROJECT="billing-proj")
+        prefix = "Invalid value for field 'resource.machineType': "
+        self.invoke(ERROR=prefix + "... " + missing, **env)
+        self.assertIn("--zone=us-central1-b", self.calls[1])
+        self.invoke(ERROR="ERROR: ... Could not fetch resource:\n - " + prefix +
+                          "'https://...'. " + missing + ".", **env)
+        self.assertIn("--zone=us-central1-b", self.calls[1])
+        for call in self.calls:
+            self.assertEqual(call[-1], "--billing-project=billing-proj")
+        for error in ("Invalid value for field 'resource.machineType': bad", "Invalid project",
+                      "quota: " + missing, "Permission denied: " + missing,
+                      "ERROR: invalid boot disk; " + missing, missing + " (invalid billing)",
+                      prefix + "... " + missing + "\nInvalid boot disk",
+                      prefix + "... " + prefix + missing,
+                      "boot disk invalid value for field 'resource.machineType': 'x'. " + missing + ".",
+                      "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - " +
+                      prefix + "'https://...'. " + missing + ".\n - The resource "
+                      "'projects/p/zones/us-east4-b/images/foo' was not found",
+                      prefix + "'x'. " + missing + ".\n - Boot disk size must be at least 50GB",
+                      "Machine type with name 'g2-standard-4\" does not exist in zone 'us-east4-b'",
+                      missing.replace("g2-standard-4", "g2-standard-96"),
+                      missing.replace("us-east4-b", "europe-west4-a"),
+                      missing.replace("g2-standard", "n1-standard")):
+            with self.subTest(error=error):
+                self.invoke(ERROR=error, status=17, **env)
+                self.assertEqual(len(self.calls), 1)
+                self.assertIn("--zone=us-east4-b", self.calls[0])
 
     def test_other_errors(self):
         for error in ("authentication failed", "PERMISSION_DENIED", "quota exceeded",
@@ -78,7 +110,7 @@ echo created
                 self.assertEqual(result.stderr, error + "\n")
 
     def test_validation_before_create(self):
-        cases = [{}, {"GCP_ZONES": ""}, {"GCP_ZONE": "bad", "GCP_ZONES": ZONES}]
+        cases = [dict(GCP_ZONES=ZONES, BILLING_PROJECT="bad_name"), {}, {"GCP_ZONES": ""}, {"GCP_ZONE": "bad", "GCP_ZONES": ZONES}]
         for bad in ("-x", "us-central1", "US-central1-a", "us-central1-a ", "us-central1-a\nx",
                     "," + ZONES, ZONES + ",", ZONES + ",,us-west1-a", ZONES + ", bad"):
             cases.extend([{"GCP_ZONE": bad}, {"GCP_ZONES": bad}])
@@ -228,8 +260,35 @@ fi
         self.assertEqual(self.gcs_calls[0][:3], ["storage", "rsync", "-r"])
         self.assertEqual(self.gcs_calls[0][3], "gs://my-models-bucket/models/Goedel-Prover-V2-8B")
         self.assertEqual(self.hf_calls, [])
+        self.assertEqual(self.gcs_calls[0][-1], str(self.local_dir))
         self.assertIn("config.json: OK", res.stdout)
         self.assertIn("nested/weights.bin: OK", res.stdout)
+
+    def test_parallel_verification_and_billing(self):
+        files = {name: name.encode() for name in (
+            "-dash.bin", "pct%name.bin", "dol$lar.bin", "quote'name.bin", "a file.bin", "nested/b.bin")}
+        self.write_fixture(files)
+        env = dict(SHA256_JOBS="16", BILLING_PROJECT="billing-proj", ALLOW_HF_FALLBACK="1",
+                   SUBLEMMA_MODELS_BUCKET="my-models-bucket")
+        preview = self.invoke("--dry-run", **env)
+        self.assertIn("(jobs=16)", preview.stdout)
+        result = self.invoke(**env)
+        self.assertEqual(self.gcs_calls[0][-1], "--billing-project=billing-proj")
+        for name in files:
+            self.assertIn(f"{name}: OK", result.stdout)
+        (self.src_dir / "a file.bin").write_bytes(b"changed")
+        self.invoke(status=2, **env)
+        self.assertEqual(self.hf_calls, [])
+
+    def test_invalid_jobs_and_billing_before_fallback(self):
+        cases = [dict(SHA256_JOBS=v) for v in ("", "0", "-1", "17", "04", "abc", "4 ")]
+        for env in cases + [dict(BILLING_PROJECT="bad_name")]:
+            for flags in ((), ("--dry-run",)):
+                with self.subTest(env=env, flags=flags):
+                    result = self.invoke(*flags, ALLOW_HF_FALLBACK="1", status=2, **env)
+                    self.assertIn(next(iter(env)), result.stderr)
+                    self.assertEqual(self.hf_calls, [])
+                    self.assertEqual(self.gcs_calls, [])
 
     def test_pull_model_sha256_fail_closed_no_hf_fallback(self):
         import hashlib

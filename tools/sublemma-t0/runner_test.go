@@ -70,3 +70,28 @@ func TestRunCancellationKillsDescendants(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestCartesianCertifierArgs(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, name := range []string{"residue-cert", "finite-enum"} {
+		script := `#!/bin/sh
+[ "$#" = 4 ] && [ "$1" = -spec ] && [ "$3" = -emit ] || exit 1
+read -r spec < "$2"
+[ "$spec" = '{}' ] || exit 1
+echo certificate > "$4"
+`
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		tool := toolindex.ToolEntry{Name: name, Role: "certifier"}
+		code, err := (commands{}).Run(t.Context(), tool, name+" {}")
+		if err != nil || code != "certificate\n" {
+			t.Fatalf("%s: %q %v", name, code, err)
+		}
+		tool.Role = "screen"
+		if _, err := (commands{}).Run(t.Context(), tool, name+" {}"); err == nil {
+			t.Fatal("accepted screen")
+		}
+	}
+}

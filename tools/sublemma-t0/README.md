@@ -85,6 +85,28 @@ into native tool inputs:
   helper bridged to a single public theorem with the exact input signature before
   certification (`proved_t0`).
 
+- **`residue-cert`** handles `orderOf (2 : ZMod 7) = 3`, polynomial
+  obstructions such as `∀ x : ZMod 3, x ^ 2 ≠ 2`, and integer goals such as
+  `¬ ∃ x : ℤ, x ^ 2 = -1`. Order requires a coprime base and modulus from
+  2 through 10^12. Integer searches scan moduli 2 through 64 and require
+  the companion `ResidueCert.intObstructed` theorem. Polynomial exponents
+  must be nonnegative literals. Each modulus allows at most 100,000 tuples.
+- **`finite-enum`** checks universal and universal-existential goals over
+  `Fin n`, `ZMod m`, `Bool`, and integer intervals. Use
+  `∀ x : ℤ, lo ≤ x ∧ x ≤ hi → ...` or membership in `Finset.Icc` or
+  `Set.Icc`. Existential bounds are conjuncts. The adapter checks the
+  mixed-radix encodings, predicate and witness proof structure and generates
+  a Lean equivalence check for the decoded predicate. The combined product
+  is limited to 100,000 decisions with 256-bit arithmetic.
+
+Both adapters support up to 16 variables and privatize native declarations
+before proving the original public signature. Negative bases of `^` must be
+parenthesized, as in `(-1) ^ 2`. For a counterexample, `finite-enum` checks
+the decoded tuple and every possible witness, then proves the negation of
+the universally closed statement under its original name (`refuted_t0`).
+If a tool fails or emits no artifact, the next matching certifier is tried in order
+from `farkas-cert` through `residue-cert`, `finite-enum` and `arith-witness`.
+
 All statement adapters fail closed: unsupported syntax, nonlinear/unbounded
 systems, extra hypotheses, renamed constants, or any theorem-statement mismatch
 between the emitted artifact and the input `--statement` are rejected (falling
@@ -101,7 +123,8 @@ tool must win its routing stage. Index command templates are never executed.
   `evolve-cex sidon UNIVERSE TARGET` search with seed 42 and 500000 steps.
   These requests challenge nonexistence of a witness of the specified size.
 - `abundance-tree-cert`, `arith-witness`, `chebyshev-theta-cert`,
-  `farkas-cert`, `gf2-rabin-cert`, `interval-horner-cert` and `orbit-cert`
+  `farkas-cert`, `finite-enum`, `gf2-rabin-cert`, `interval-horner-cert`,
+  `orbit-cert` and `residue-cert`
   accept their native JSON after the name. The adapter uses `-spec` and `-emit`.
   Mathlib imports require a suitably configured verifier.
 - `spoof-opn-check` and `rect-cover-screen` take their native JSON via

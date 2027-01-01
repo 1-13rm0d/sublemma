@@ -255,6 +255,29 @@ class PureMathHygieneTests(unittest.TestCase):
             )
             rows = train.load_proof_body_rows(sft_p)
             self.assertEqual([r["source"] for r in rows], ["repair_trace", "diff"])
+            # Lean identifiers are case-sensitive; desk markers remain case-insensitive.
+            for prompt in (
+                "Prove True. Use the preceding definitions.",
+                "Prove True. Use the preceding Definitions.",
+                "def def_id (n : Nat) : Nat := n",
+            ):
+                with self.subTest(clean_prompt=prompt):
+                    self.assertIsNone(train.check_pure_math_row(prompt, "rfl"))
+            for prompt in (
+                "PROVE2ME",
+                "Open-Math-Agents",
+                "MISSION_ID",
+                "PEQUALNP",
+                "Definitions.Foo",
+                "_root_.Definitions",
+                "Def_Marker",
+                "import Definitions",
+                "open Definitions",
+                "namespace Definitions",
+                "export Definitions",
+            ):
+                with self.subTest(rejected_prompt=prompt):
+                    self.assertIsNotNone(train.check_pure_math_row(prompt, "rfl"))
             # Verify non-comment dot-access, guillemet-quoted 'open', char/string/raw-string, and apostrophe near-misses pass
             self.assertIsNone(train.check_pure_math_row("Foo.open Definitions", "rfl"))
             self.assertIsNone(train.check_pure_math_row("«open» Definitions", "rfl"))
@@ -966,6 +989,32 @@ class PureMathHygieneTests(unittest.TestCase):
                             stream.close()
             self.assertEqual(proc.returncode, 0, f"FIFO child failed: {out}\n{err}")
 
+    def test_info_pool_accepts_tactic_mine_exporter_schema(self):
+        base = {
+            "module": "Mathlib.Data.Nat.Basic",
+            "decl_name": "example_true",
+            "goals_before": ["⊢ True"],
+            "tactic": "trivial",
+            "constants_used": ["True.intro"],
+            "line": 12,
+            "col": 0,
+            "sha256": "0123456789abcdef" * 4,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "tactic_mine.jsonl"
+            for name, goals_after in (
+                ("closing", []),
+                ("remaining", ["⊢ True"]),
+                ("string", "⊢ True"),
+                ("empty_string", ""),
+            ):
+                with self.subTest(case=name):
+                    rec = {**base, "goals_after": goals_after}
+                    if goals_after:
+                        rec.update(goals_before=["⊢ True ∧ True"], tactic="constructor <;> try assumption")
+                    p.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+                    train.info_pool(p, 10, seed=42)
+
     def test_info_pool_strict_schema_cumulative_budgets_and_mixed_dataset(self):
         good_line = json.dumps({
             "module": "Mathlib.Foo",
@@ -996,6 +1045,44 @@ class PureMathHygieneTests(unittest.TestCase):
             ("null_decl_name", {"module": "Mathlib.Foo", "decl_name": None, "goals_before": "⊢ True", "tactic": "trivial"}, "non-string decl_name"),
             ("int_tactic", {"module": "Mathlib.Foo", "goals_before": "⊢ True", "tactic": 0}, "non-string tactic"),
         ]
+        # Producer-shaped tactic-mine InfoTree record.
+        producer_row = {
+            "module": "Mathlib.Foo",
+            "decl_name": "Mathlib.Foo.true_example",
+            "line": 12,
+            "col": 4,
+            "goals_before": ["⊢ True"],
+            "tactic": "trivial",
+            "goals_after": [],
+            "sha256": "0123456789abcdef" * 4,
+            "constants_used": ["True.intro"],
+        }
+        for field in ("line", "col"):
+            for label, value in (
+                ("negative", -1),
+                ("bool", True),
+                ("str", "12"),
+            ):
+                cases.append((f"{field}_{label}", {**producer_row, field: value}, field))
+        for label, value in (
+            ("uppercase", "ABCDEF0123456789" * 4),
+            ("too_short", "a" * 63),
+            ("too_long", "a" * 65),
+            ("non_str", 123),
+        ):
+            cases.append((f"sha256_{label}", {**producer_row, "sha256": value}, "sha256"))
+        for label, value in (
+            ("dict", {"⊢ True": 123}),
+            ("non_str_item", ["⊢ True", 123]),
+            ("too_many", ["⊢ True"] * (train.MAX_INFOTREE_GOALS + 1)),
+            ("oversized", ["a" * (train.MAX_FIELD_CHARS + 1)]),
+        ):
+            cases.append((f"goals_after_{label}", {**producer_row, "goals_after": value}, "goals_after"))
+        for label, value in (
+            ("marker", ["⊢ Def_Marker"]),
+            ("open_defs", "open Definitions"),
+        ):
+            cases.append((f"goals_after_{label}", {**producer_row, "goals_after": value}, r".+"))
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             for name, rec, expected in cases:
@@ -1004,6 +1091,26 @@ class PureMathHygieneTests(unittest.TestCase):
                     p.write_text(good_line + json.dumps(rec) + "\n", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, rf"Pure-math LoRA hygiene rejected.*line 2.*{expected}"):
                         train.info_pool(p, 10, seed=42)
+
+            for field in ("line", "col"):
+                with self.subTest(case=f"{field}_too_many_digits"):
+                    rec = {**producer_row, field: 10**32}
+                    p = root / f"info_{field}_too_many_digits.jsonl"
+                    p.write_text(good_line + json.dumps(rec) + "\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, r"invalid JSON.*line 2.*JSON integer exceeds 32 digits"):
+                        train.info_pool(p, 10, seed=42)
+
+            # Accept tactic-mine rows with both closed and remaining goals.
+            for name, tactic, goals_after in (
+                ("closing", "trivial", []),
+                ("remaining", "skip", ["⊢ True"]),
+            ):
+                with self.subTest(case=f"producer_{name}"):
+                    rec = {**producer_row, "tactic": tactic, "goals_after": goals_after}
+                    p = root / f"info_producer_{name}.jsonl"
+                    p.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+                    pool = train.info_pool(p, 10, seed=42)
+                    self.assertEqual(len(pool), 1)
 
             # Cumulative selected-feature budget must reject BEFORE Pass 2 feature materialization
             punct_line = json.dumps({

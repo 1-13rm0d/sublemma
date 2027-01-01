@@ -39,14 +39,13 @@ MAX_URL_SCHEME_LEN = 32
 MAX_DIAG_KEYS = 4
 
 PLATFORM_ARTIFACT_RE = re.compile(
-    r"(?:(?:(?<![\w.])|(?:«_root_»|_root_)\.)(?:«Definitions»|Definitions)\.(?:[\w«]|$)"
+    r"(?:(?:(?<![\w.])|(?:«_root_»|_root_)\.)(?:«Definitions»|Definitions)\.[\w«]"
     r"|(?:«_root_»|_root_)\.(?:«Definitions»|Definitions)(?![\w])"
     r"|(?<!\w)Def_\w+"
-    r"|\bprove2\.?me\b"
+    r"|(?i:\bprove2\.?me\b"
     r"|\bmission_id\b"
     r"|\bopen-math-agents\b"
-    r"|\bpequalnp\b)",
-    re.I,
+    r"|\bpequalnp\b))"
 )
 BARE_DEFINITIONS_MODULE_RE = re.compile(
     r"^(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions)(?:\.|$)",
@@ -70,7 +69,10 @@ UNSOUND_COMPLETION_RE = re.compile(
 SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 SFT_PC_KEYS = frozenset({"prompt", "completion"})
 SFT_DIFF_KEYS = frozenset({"failed_code", "repaired_code"})
-INFOTREE_ALLOWED_KEYS = frozenset({"tactic", "goals_before", "module", "decl_name", "constants_used"})
+INFOTREE_ALLOWED_KEYS = frozenset({
+    "tactic", "goals_before", "goals_after", "module", "decl_name",
+    "constants_used", "line", "col", "sha256",
+})
 CORESET_ALLOWED_KEYS = frozenset({"prompt", "completion", "source", "gamma", "module", "decl_name"})
 CORESET_META_KEYS = frozenset({
     "seed", "max_seq_len", "ratio", "pad", "craig_coreset", "craig_budget",
@@ -726,6 +728,44 @@ def _parse_infotree_record(raw_line, *, source, lineno, build_features=False):
         )
     module = _optional_str_field(row, "module", source=source, lineno=lineno)
     decl_name = _optional_str_field(row, "decl_name", source=source, lineno=lineno)
+    for k in ("line", "col"):
+        if k in row:
+            try:
+                _validate_bounded_int(row[k], k, min_val=0)
+            except ValueError:
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: invalid {k}"
+                ) from None
+    if "sha256" in row and (
+        not isinstance(row["sha256"], str) or not SHA256_HEX_RE.fullmatch(row["sha256"])
+    ):
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: invalid sha256"
+        )
+    ga = ""
+    if "goals_after" in row:
+        raw_ga = row["goals_after"]
+        if isinstance(raw_ga, str):
+            ga = raw_ga
+        elif isinstance(raw_ga, list):
+            # Closing tactics legitimately leave an empty goal list.
+            if len(raw_ga) > MAX_INFOTREE_GOALS:
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: goals_after exceeds {MAX_INFOTREE_GOALS} items"
+                )
+            if not all(isinstance(goal, str) for goal in raw_ga):
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: non-string goals_after item"
+                )
+            ga = "\n".join(raw_ga)
+        else:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: invalid goals_after"
+            )
+        if len(ga) > MAX_FIELD_CHARS:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: oversized goals_after ({len(ga)} > {MAX_FIELD_CHARS} chars)"
+            )
     if "constants_used" not in row:
         consts = []
     else:
@@ -745,7 +785,7 @@ def _parse_infotree_record(raw_line, *, source, lineno, build_features=False):
         tactic,
         source=source,
         lineno=lineno,
-        extra_fields=(("module", module), ("decl_name", decl_name)),
+        extra_fields=(("module", module), ("decl_name", decl_name), ("goals_after", ga)),
     )
     prompt = f"Module: {module}\nDeclaration: {decl_name}\nGoal state:\n{gb}\nEmit the next Lean 4 tactic:"
     assert_pure_math_row(prompt, tactic, source=source, lineno=lineno)

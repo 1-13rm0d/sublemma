@@ -274,8 +274,19 @@ fi
         self.assertIn("(jobs=16)", preview.stdout)
         result = self.invoke(**env)
         self.assertEqual(self.gcs_calls[0][-1], "--billing-project=billing-proj")
-        for name in files:
-            self.assertIn(f"{name}: OK", result.stdout)
+        ok_names = set()
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), len(files), result.stdout)
+        for line in lines:
+            self.assertTrue(line.endswith(": OK"), line)
+            label = line[:-4]
+            if label in files:
+                ok_names.add(label)
+            else:
+                parsed = shlex.split(label)
+                self.assertEqual(len(parsed), 1, line)
+                ok_names.add(parsed[0])
+        self.assertEqual(ok_names, set(files))
         (self.src_dir / "a file.bin").write_bytes(b"changed")
         self.invoke(status=2, **env)
         self.assertEqual(self.hf_calls, [])

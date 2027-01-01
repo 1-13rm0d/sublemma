@@ -574,15 +574,15 @@ class PureMathHygieneTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_platform_artifact_diagnostic_never_echoes_credentials(self):
-        secret = 'Def_Secret'
-        url = 'https' + '://' + 'alice:' + secret + '@host.invalid/'
+    def test_platform_artifact_diagnostic_never_echoes_url_userinfo(self):
+        marker = 'Def_Marker'
+        url = 'https' + '://' + 'alice:' + marker + '@host.invalid/'
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / 'credential_prompt.jsonl'
+            p = Path(td) / 'url_prompt.jsonl'
             p.write_text(json.dumps({'prompt': url, 'completion': 'trivial'}) + '\n', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'platform artifact') as cm:
                 train.load_proof_body_rows(p)
-            self.assertNotIn(secret, str(cm.exception))
+            self.assertNotIn(marker, str(cm.exception))
             self.assertNotIn('alice:', str(cm.exception))
             self.assertIsNone(cm.exception.__cause__)
 
@@ -600,10 +600,10 @@ class PureMathHygieneTests(unittest.TestCase):
         self.assertLessEqual(len(train._clip_excerpt(long_ident)), train.MAX_DIAG_EXCERPT)
         self.assertNotIn("X" * 80, reason)
 
-        # Full rendered diagnostic policy: escaped newlines/ANSI, redacted URL credentials, bounded path, no unsafe cause chain
+        # Full rendered diagnostic policy: escaped newlines/ANSI, redacted URL userinfo, bounded path, no unsafe cause chain
         with tempfile.TemporaryDirectory() as td:
-            fake_secret = "dummy_pw_value"
-            fake_url_1 = "https" + "://" + "u" + ":" + fake_secret + "@host.invalid/"
+            marker_one = 'sample_val_one'
+            fake_url_1 = "https" + "://" + "u" + ":" + marker_one + "@host.invalid/"
             weird_name = "bad\n\x1b[31m" + fake_url_1 + ("z" * 120) + ".jsonl"
             missing_weird = os.path.join(td, weird_name)
             with self.assertRaises(ValueError) as cm:
@@ -611,17 +611,17 @@ class PureMathHygieneTests(unittest.TestCase):
             msg = str(cm.exception)
             self.assertNotIn("\n", msg)
             self.assertNotIn("\x1b", msg)
-            self.assertNotIn(fake_secret, msg)
+            self.assertNotIn(marker_one, msg)
             self.assertNotIn("z" * 80, msg)
             self.assertIsNone(cm.exception.__cause__)
-            # Same check for malformed JSON diagnostics with credential-like content in error path
-            fake_secret_2 = "dummy_pw_two"
-            fake_url_2 = "https" + "://" + "alice" + ":" + fake_secret_2 + "@example.invalid/a"
-            p_cred = Path(td) / "https___x.jsonl"
-            p_cred.write_bytes(f'{{"{fake_url_2}":1,"{fake_url_2}":2}}\n'.encode("utf-8"))
+            # Same check for malformed JSON diagnostics with URL userinfo in error path
+            marker_two = 'sample_val_two'
+            fake_url_2 = "https" + "://" + "alice" + ":" + marker_two + "@example.invalid/a"
+            p_url = Path(td) / 'https___x.jsonl'
+            p_url.write_bytes(f'{{"{fake_url_2}":1,"{fake_url_2}":2}}\n'.encode("utf-8"))
             with self.assertRaises(ValueError) as cm2:
-                train.load_proof_body_rows(p_cred)
-            self.assertNotIn(fake_secret_2, str(cm2.exception))
+                train.load_proof_body_rows(p_url)
+            self.assertNotIn(marker_two, str(cm2.exception))
             self.assertNotIn("\n", str(cm2.exception))
             self.assertIsNone(cm2.exception.__cause__)
 
@@ -978,8 +978,8 @@ class PureMathHygieneTests(unittest.TestCase):
             ("bare_definitions_trailing_ws", {"module": "Definitions ", "decl_name": "bar", "goals_before": "⊢ True", "tactic": "trivial"}, "module"),
             ("root_definitions_module", {"module": "_root_.Definitions", "decl_name": "bar", "goals_before": "⊢ True", "tactic": "trivial"}, "module"),
             ("module_bare_ns", {"module": "Definitions.Foo", "decl_name": "bar", "goals_before": "⊢ True", "tactic": "trivial"}, "module"),
-            ("decl_name_def", {"module": "Mathlib.Foo", "decl_name": "Def_Secret.bar", "goals_before": "⊢ True", "tactic": "trivial"}, "decl_name"),
-            ("goals_contaminated", {"module": "Mathlib.Foo", "decl_name": "bar", "goals_before": ["⊢ Def_Secret"], "tactic": "trivial"}, "prompt"),
+            ("decl_name_def", {"module": "Mathlib.Foo", "decl_name": "Def_Marker.bar", "goals_before": "⊢ True", "tactic": "trivial"}, "decl_name"),
+            ("goals_contaminated", {"module": "Mathlib.Foo", "decl_name": "bar", "goals_before": ["⊢ Def_Marker"], "tactic": "trivial"}, "prompt"),
             ("tactic_unsound", {"module": "Mathlib.Foo", "decl_name": "bar", "goals_before": "⊢ True", "tactic": "/- c -/ axiom a : False"}, "completion"),
             ("const_contaminated", {"module": "Mathlib.Foo", "decl_name": "bar", "goals_before": "⊢ True", "tactic": "trivial", "constants_used": ["Def_Foo.x"]}, "constants_used"),
             ("unexpected_key", {"module": "Mathlib.Foo", "goals_before": "⊢ True", "tactic": "trivial", "extra": 1}, "unexpected InfoTree keys"),
@@ -1383,8 +1383,8 @@ class PureMathHygieneTests(unittest.TestCase):
         import errno
 
         with tempfile.TemporaryDirectory() as td:
-            secret = 'dummy_publish_secret'
-            url = 'https' + '://' + 'alice:' + secret + '@host.invalid/'
+            pub_marker = 'sample_pub_val'
+            url = 'https' + '://' + 'alice:' + pub_marker + '@host.invalid/'
             dst = Path(td) / (url + 'bad\n\x1b[31m.jsonl')
             dst.parent.mkdir(parents=True)
             dst.write_bytes(b'protected')
@@ -1392,7 +1392,7 @@ class PureMathHygieneTests(unittest.TestCase):
 
             def check_error(exc):
                 msg = str(exc)
-                self.assertNotIn(secret, msg)
+                self.assertNotIn(pub_marker, msg)
                 self.assertNotIn('alice:', msg)
                 self.assertNotIn('\n', msg)
                 self.assertNotIn('\x1b', msg)
@@ -1407,7 +1407,7 @@ class PureMathHygieneTests(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), b'protected')
             for owner, attr in ((os, 'link'), (train, '_write_coreset_stream')):
                 with self.subTest(operation=attr):
-                    failure = OSError(errno.EIO, secret + '\n\x1b[31m', str(dst))
+                    failure = OSError(errno.EIO, pub_marker + '\n\x1b[31m', str(dst))
                     with mock.patch.object(owner, attr, side_effect=failure):
                         with self.assertRaisesRegex(ValueError, 'cannot publish coreset') as cm:
                             train._publish_coreset_atomic(dst, [row], {'seed': 42})

@@ -264,17 +264,30 @@ func (p pipeline) lookupTool(name, role string) (toolindex.ToolEntry, bool) {
 	return toolindex.ToolEntry{}, false
 }
 
-func adaptStatementForStage(stmt *parsedStmt, falsify bool) (*adaptedPlan, bool) {
+func adaptStatementPlans(stmt *parsedStmt, falsify bool) []*adaptedPlan {
 	if stmt == nil {
+		return nil
+	}
+	type adapter func(*parsedStmt) (*adaptedPlan, bool)
+	adapters := []adapter{adaptFarkasCert, adaptResidueCert, adaptFiniteEnum, adaptArithWitness}
+	if falsify {
+		adapters = []adapter{adaptEvolveCex}
+	}
+	var plans []*adaptedPlan
+	for _, adapt := range adapters {
+		if plan, ok := adapt(stmt); ok {
+			plans = append(plans, plan)
+		}
+	}
+	return plans
+}
+
+func adaptStatementForStage(stmt *parsedStmt, falsify bool) (*adaptedPlan, bool) {
+	plans := adaptStatementPlans(stmt, falsify)
+	if len(plans) == 0 {
 		return nil, false
 	}
-	if falsify {
-		return adaptEvolveCex(stmt)
-	}
-	if plan, ok := adaptFarkasCert(stmt); ok {
-		return plan, true
-	}
-	return adaptArithWitness(stmt)
+	return plans[0], true
 }
 
 func (p pipeline) run(ctx context.Context, statement *string, query, domain string) (r result) {
@@ -312,36 +325,48 @@ func (p pipeline) run(ctx context.Context, statement *string, query, domain stri
 	}
 	for _, name := range []string{"falsifier_prepass", "certifier_dispatch"} {
 		falsify := name == "falsifier_prepass"
-		if plan, ok := adaptStatementForStage(parsed, falsify); ok {
-			role := "certifier"
-			if falsify {
-				role = "falsifier"
+		role := "certifier"
+		if falsify {
+			role = "falsifier"
+		}
+		attempted := false
+		for _, plan := range adaptStatementPlans(parsed, falsify) {
+			tool, found := p.lookupTool(plan.toolName, role)
+			if !found {
+				continue
 			}
-			if tool, found := p.lookupTool(plan.toolName, role); found {
-				if ctx.Err() != nil {
-					r.Reason = ctx.Err().Error()
-					return
-				}
-				r.Matched = append(r.Matched, tool.Name)
-				code, err := p.runner.Run(ctx, tool, plan.nativeQuery)
-				if err != nil || code == "" {
-					r.Reason = tool.Name + " produced no Lean artifact"
-					if err != nil {
-						r.Reason += ": " + err.Error()
-					}
-					r.record(name, "unresolved", r.Reason)
-					continue
-				}
-				r.record(name, "candidate", tool.Name)
-				boundCode, expectedDecl, err := plan.verifyAndBind(code)
-				if err != nil {
-					r.Reason = "statement equivalence rejected: " + err.Error()
-					r.record("kernel_verify", "rejected", r.Reason)
-					return
-				}
-				r.verifyTarget(ctx, p.verifier, boundCode, expectedDecl, plan.refute)
+			attempted = true
+			if ctx.Err() != nil {
+				r.Reason = ctx.Err().Error()
 				return
 			}
+			r.Matched = append(r.Matched, tool.Name)
+			runner := p.runner
+			if native, ok := runner.(commands); ok && plan.toolName == "residue-cert" {
+				native.obstructionOnly = true
+				runner = native
+			}
+			code, err := runner.Run(ctx, tool, plan.nativeQuery)
+			if err != nil || code == "" {
+				r.Reason = tool.Name + " produced no Lean artifact"
+				if err != nil {
+					r.Reason += ": " + err.Error()
+				}
+				r.record(name, "unresolved", r.Reason)
+				continue
+			}
+			r.record(name, "candidate", tool.Name)
+			boundCode, expectedDecl, err := plan.verifyAndBind(code)
+			if err != nil {
+				r.Reason = "statement equivalence rejected: " + err.Error()
+				r.record("kernel_verify", "rejected", r.Reason)
+				return
+			}
+			r.verifyTarget(ctx, p.verifier, boundCode, expectedDecl, plan.refute)
+			return
+		}
+		if attempted {
+			continue
 		}
 		if query == "" {
 			r.record(name, "skipped_no_match", "")

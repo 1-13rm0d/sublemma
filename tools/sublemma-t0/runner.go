@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -16,9 +17,19 @@ import (
 
 // Never interpolate routing metadata into a command. Only supported native
 // contracts with explicit inputs may start an installed executable.
-type commands struct{}
+type commands struct{ obstructionOnly bool }
 
-func (commands) Run(ctx context.Context, t toolindex.ToolEntry, query string) (string, error) {
+// The native JSON report can contain a large assignment table. Keep only
+// the leading mode/status fields for an obstruction request.
+type reportPrefix []byte
+
+func (p *reportPrefix) Write(data []byte) (int, error) {
+	n := len(data)
+	*p = append(*p, data[:min(n, 256-len(*p))]...)
+	return n, nil
+}
+
+func (c commands) Run(ctx context.Context, t toolindex.ToolEntry, query string) (string, error) {
 	name, spec, _ := strings.Cut(strings.TrimSpace(query), " ")
 	if name != t.Name || strings.TrimSpace(spec) == "" {
 		return "", errors.New("expected tool name followed by native input")
@@ -51,7 +62,7 @@ func (commands) Run(ctx context.Context, t toolindex.ToolEntry, query string) (s
 			}
 			args = append(args, "-"+k, v)
 		}
-	case "spoof-opn-check", "rect-cover-screen", "abundance-tree-cert", "arith-witness", "chebyshev-theta-cert", "farkas-cert", "gf2-rabin-cert", "interval-horner-cert", "orbit-cert":
+	case "spoof-opn-check", "rect-cover-screen", "abundance-tree-cert", "arith-witness", "chebyshev-theta-cert", "farkas-cert", "gf2-rabin-cert", "interval-horner-cert", "orbit-cert", "residue-cert", "finite-enum":
 		if err := os.WriteFile(input, []byte(spec), 0600); err != nil {
 			return "", err
 		}
@@ -80,8 +91,17 @@ func (commands) Run(ctx context.Context, t toolindex.ToolEntry, query string) (s
 	cmd.Dir = dir
 	cmd.Env = []string{"LC_ALL=C", "PATH=" + os.Getenv("PATH"), "TMPDIR=" + dir, "HOME=" + dir}
 	cmd.WaitDelay = time.Second
+	var report reportPrefix
+	if c.obstructionOnly && name == "residue-cert" {
+		cmd.Stdout = &report
+	}
 	if err := cmd.Run(); err != nil {
 		return "", err
+	}
+	// A reachable target is a successful native search, but yields no
+	// obstruction certificate. Standalone queries still get that witness.
+	if bytes.HasPrefix(report, []byte("{\n  \"mode\": \"obstruction\",\n  \"status\": \"reachable\",")) {
+		return "", errors.New("residue target is reachable")
 	}
 	data, _, err := safefile.ReadRegularBounded(proof, 2<<20, "Lean artifact")
 	return string(data), err

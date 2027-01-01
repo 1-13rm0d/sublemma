@@ -42,7 +42,7 @@ type parsedStmt struct {
 type adaptedPlan struct {
 	toolName      string
 	nativeQuery   string
-	refute        bool
+	refute        bool // Final after verifyAndBind succeeds for a finite-enum artifact.
 	verifyAndBind func(code string) (boundCode string, expectedDecl string, err error)
 }
 

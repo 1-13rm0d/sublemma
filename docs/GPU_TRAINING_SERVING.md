@@ -275,6 +275,20 @@ trainer, optimizer, scheduler, RNG and adapter state.
 python "${train[@]}" --load-coreset run/coreset.jsonl --resume-from-checkpoint "$CHECKPOINT"
 ```
 
+**Pure-math hygiene & coreset format contract:** `scripts/gpu/train_lora.py`
+enforces fail-closed lexical pure-math hygiene and bounded strict JSONL
+ingestion across `--train-jsonl`, `--val-jsonl`, `--infotree-jsonl`, and
+`--load-coreset` before tokenization (rejecting platform-coupled namespaces
+such as `Definitions.*`, `Def_*` identifiers, desk markers, prohibited
+completion tokens, and malformed/oversized inputs). `--load-coreset` requires
+all 8 `_metadata` keys (`seed`, `max_seq_len`, `ratio`, `pad`, `craig_coreset`,
+`craig_budget`, `dataset_sha256`, and all 7 `stats` fields) matching the active
+training settings and producer sample-size bounds; older coreset files lacking
+those fields must be regenerated. `--save-coreset` publishes atomically without
+overwrite using Linux `O_TMPFILE` and `/proc/self/fd` descriptor-pinned
+linking, and fails closed on filesystems or platforms lacking those primitives
+or when a destination already exists.
+
 Check the dataset digest, resumed global step and loss history against an
 uninterrupted reference with identical seed, inputs and versions. Compare
 final evaluation loss and adapter tensors when qualifying GPU parity.

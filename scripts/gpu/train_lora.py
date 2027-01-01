@@ -2,6 +2,8 @@
 """Resumable packed LoRA SFT. CRAIG training requires NumPy and SciPy."""
 import argparse
 from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+import errno
 import glob
 import hashlib
 import heapq
@@ -11,63 +13,808 @@ import os
 from pathlib import Path
 import random
 import re
+import stat
 import subprocess
 import tempfile
 import time
 
 
-def load_proof_body_rows(path):
-    rows = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
+MAX_JSONL_LINE_BYTES = 1_048_576
+MAX_DATASET_BYTES = 512 * 1024 * 1024
+MAX_DATASET_RECORDS = 500_000
+MAX_DATASET_PHYSICAL_LINES = 500_000
+MAX_FIELD_CHARS = 262_144
+MAX_INFOTREE_GOALS = 512
+MAX_INFOTREE_CONSTANTS = 256
+MAX_INFOTREE_FEATURES = 8192
+MAX_INFOTREE_POOL_SIZE = 100_000
+MAX_INFOTREE_TOTAL_FEATURES = 2_000_000
+CRAIG_SHARD_SIZE = 1500
+MAX_INT_DIGITS = 32
+MAX_FLOAT_CHARS = 64
+MAX_JSON_DEPTH = 32
+MAX_DIAG_EXCERPT = 64
+MAX_DIAG_SCAN = 256
+MAX_URL_SCHEME_LEN = 32
+MAX_DIAG_KEYS = 4
+
+PLATFORM_ARTIFACT_RE = re.compile(
+    r"(?:(?:(?<![\w.])|(?:«_root_»|_root_)\.)(?:«Definitions»|Definitions)\.(?:[\w«]|$)"
+    r"|(?:«_root_»|_root_)\.(?:«Definitions»|Definitions)(?![\w])"
+    r"|(?<!\w)Def_\w+"
+    r"|\bprove2\.?me\b"
+    r"|\bmission_id\b"
+    r"|\bopen-math-agents\b"
+    r"|\bpequalnp\b)",
+    re.I,
+)
+BARE_DEFINITIONS_MODULE_RE = re.compile(
+    r"^(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions)(?:\.|$)",
+    re.I,
+)
+INFOTREE_MODULE_HEADER_RE = re.compile(
+    r"(?m)^[ \t]*Module:[ \t]*(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions)(?:\.|[ \t\r]*$)",
+    re.I,
+)
+LEAN_IMPORT_MODIFIERS = frozenset({"all", "meta", "public", "private"})
+LEAN_OPEN_TERMINATORS = frozenset({
+    "in", "theorem", "lemma", "def", "example", "abbrev", "structure", "class",
+    "inductive", "instance", "axiom", "section", "end", "variable", "universe",
+    "attribute", "set_option", "private", "protected", "noncomputable", "where",
+    "by", "exact", "apply", "simp", "rw", "intro", "have", "let", "show", "calc",
+    "match",
+})
+UNSOUND_COMPLETION_RE = re.compile(
+    r"\b(?:sorry|admit|sorryAx|native_decide|unsafe|axiom)\b"
+)
+SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+SFT_PC_KEYS = frozenset({"prompt", "completion"})
+SFT_DIFF_KEYS = frozenset({"failed_code", "repaired_code"})
+INFOTREE_ALLOWED_KEYS = frozenset({"tactic", "goals_before", "module", "decl_name", "constants_used"})
+CORESET_ALLOWED_KEYS = frozenset({"prompt", "completion", "source", "gamma", "module", "decl_name"})
+CORESET_META_KEYS = frozenset({
+    "seed", "max_seq_len", "ratio", "pad", "craig_coreset", "craig_budget",
+    "dataset_sha256", "stats",
+})
+CORESET_STATS_KEYS = frozenset({
+    "pool_rows", "selected_rows", "total_gamma", "max_gamma",
+    "celf_evals", "celf_skip_frac", "cpu_sec",
+})
+
+
+def _is_url_scheme_char(ch):
+    return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch in "+.-"
+
+
+def _has_valid_scheme_before(text, colon_idx):
+    start = colon_idx
+    min_start = max(0, colon_idx - MAX_URL_SCHEME_LEN)
+    while start > min_start:
+        start -= 1
+        ch = text[start]
+        if not _is_url_scheme_char(ch):
+            break
+        if ("a" <= ch <= "z") or ("A" <= ch <= "Z"):
+            return True
+    return False
+
+
+def _redact_url_credentials(head, *, truncated=False):
+    """Linear-time O(len(head)) delimiter-based URL userinfo redactor (no regex backtracking)."""
+    out = []
+    n = len(head)
+    pos = 0
+    out_pos = 0
+    while pos < n:
+        idx = head.find(":/", pos)
+        if idx == -1:
+            break
+        j = idx + 2
+        while j < n and head[j] == "/":
+            j += 1
+        if not _has_valid_scheme_before(head, idx):
+            pos = j
+            continue
+        k = j
+        while k < n and head[k] not in ("/", "@") and not head[k].isspace():
+            k += 1
+        if k < n and head[k] == "@" and k > j:
+            out.append(head[out_pos:j])
+            out.append("<redacted>@")
+            out_pos = pos = k + 1
+        elif k == n and truncated and k > j:
+            out.append(head[out_pos:j])
+            out.append("<redacted>")
+            out_pos = n
+            break
+        else:
+            pos = j
+    out.append(head[out_pos:])
+    return "".join(out)
+
+
+def _clip_excerpt(text):
+    """Render an escaped, credential-redacted single-line diagnostic excerpt strictly <= MAX_DIAG_EXCERPT chars
+    using strictly O(1) bounded scanning regardless of untrusted input length."""
+    raw = text if isinstance(text, str) else str(text)
+    truncated = len(raw) > MAX_DIAG_SCAN
+    head = raw[:MAX_DIAG_SCAN].strip()
+    sanitized = _redact_url_credentials(head, truncated=truncated)
+    rendered = repr(sanitized)
+    if len(rendered) > MAX_DIAG_EXCERPT:
+        return rendered[: MAX_DIAG_EXCERPT - 3] + "..."
+    return rendered
+
+
+def _clip_path(path):
+    return _clip_excerpt(os.fspath(path))
+
+
+def _safe_os_error(exc):
+    code = getattr(exc, "errno", None)
+    return errno.errorcode.get(code, type(exc).__name__) if code is not None else type(exc).__name__
+
+
+def _format_key_list(keys):
+    shown = [_clip_excerpt(k) for k in heapq.nsmallest(MAX_DIAG_KEYS, (str(k) for k in keys))]
+    extra = len(keys) - len(shown)
+    if extra > 0:
+        shown.append(f"+{extra} more")
+    return "[" + ", ".join(shown) + "]"
+
+
+def _open_pinned_parent_dir(parent, *, create=False):
+    """Walk (and optionally create) `parent` component-by-component via dir_fd +
+    O_DIRECTORY|O_NOFOLLOW so intermediate or final symlinks cannot redirect access."""
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise ValueError("platform lacks O_NOFOLLOW/O_DIRECTORY required for safe directory traversal") from None
+    raw_parent = os.fspath(parent)
+    if not isinstance(raw_parent, str) or "\x00" in raw_parent:
+        raise ValueError(f"invalid directory path {_clip_excerpt(raw_parent)}") from None
+    parent = Path(raw_parent)
+    parts = parent.parts
+    if any(p == ".." for p in parts):
+        raise ValueError(f"parent traversal ('..') rejected in path {_clip_path(parent)}") from None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    cur_fd = None
+    fd_owned = False
+    try:
+        if parent.is_absolute():
+            cur_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+            comps = parts[1:]
+        else:
+            cur_fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+            comps = parts
+        fd_owned = True
+        for comp in comps:
+            if comp in ("", "."):
                 continue
-            r = json.loads(line)
-            if "prompt" in r and "completion" in r:
-                rows.append({"prompt": r["prompt"], "completion": r["completion"], "source": "repair_trace"})
-            elif "failed_code" in r and "repaired_code" in r:
-                rows.append({"prompt": r["failed_code"], "completion": r["repaired_code"], "source": "diff"})
+            try:
+                next_fd = os.open(comp, flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(comp, 0o700, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(comp, flags, dir_fd=cur_fd)
+            old_fd = cur_fd
+            cur_fd = next_fd
+            os.close(old_fd)
+        fd_owned = False
+        return cur_fd
+    except OSError as exc:
+        raise ValueError(f"cannot safely open directory {_clip_path(parent)} ({_safe_os_error(exc)})") from None
+    finally:
+        if fd_owned and cur_fd is not None:
+            os.close(cur_fd)
+
+
+def _open_regular_readonly(path):
+    """Open a regular file read-only via descriptor-pinned ancestor traversal
+    (rejecting NUL bytes, '..' traversal, intermediate/final symlinks, and non-regular files such as FIFOs)."""
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_NONBLOCK") or not hasattr(os, "O_DIRECTORY"):
+        raise ValueError(f"platform lacks O_NOFOLLOW/O_NONBLOCK/O_DIRECTORY for {_clip_path(path)}") from None
+    raw_path = os.fspath(path)
+    if not isinstance(raw_path, str) or "\x00" in raw_path:
+        raise ValueError(f"invalid input file path {_clip_excerpt(raw_path)}") from None
+    p = Path(raw_path)
+    if any(part == ".." for part in p.parts) or not p.name or p.name in (".", ".."):
+        raise ValueError(f"invalid input file path {_clip_path(path)}") from None
+    dir_fd = _open_pinned_parent_dir(p.parent, create=False)
+    try:
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        try:
+            fd = os.open(p.name, flags, dir_fd=dir_fd)
+        except OSError as exc:
+            raise ValueError(f"cannot safely open regular file {_clip_path(path)} ({_safe_os_error(exc)})") from None
+    finally:
+        os.close(dir_fd)
+    fd_owned = True
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"non-regular input file rejected: {_clip_path(path)}") from None
+        fh = os.fdopen(fd, "rb")
+        fd_owned = False
+        return fh
+    finally:
+        if fd_owned:
+            os.close(fd)
+
+
+class _IngestionBudget:
+    """Shared run-wide byte, physical-line (including blanks), and record budget."""
+
+    def __init__(self, *, max_bytes=None, max_lines=None, max_records=None):
+        self.max_bytes = MAX_DATASET_BYTES if max_bytes is None else max_bytes
+        self.max_lines = MAX_DATASET_PHYSICAL_LINES if max_lines is None else max_lines
+        self.max_records = MAX_DATASET_RECORDS if max_records is None else max_records
+        self.total_bytes = 0
+        self.total_lines = 0
+        self.total_records = 0
+
+    def consume_line(self, nbytes, *, source, lineno):
+        self.total_bytes += nbytes
+        if self.total_bytes > self.max_bytes:
+            raise ValueError(f"JSONL dataset exceeds {self.max_bytes} bytes in {_clip_path(source)} line {lineno}")
+        self.total_lines += 1
+        if self.total_lines > self.max_lines:
+            raise ValueError(f"JSONL dataset exceeds {self.max_lines} physical lines in {_clip_path(source)} line {lineno}")
+
+    def consume_record(self, *, source, lineno):
+        self.total_records += 1
+        if self.total_records > self.max_records:
+            raise ValueError(f"JSONL dataset exceeds {self.max_records} records in {_clip_path(source)} line {lineno}")
+
+
+def _read_bounded_line(stream, *, source, lineno):
+    """Read one physical JSONL line up to MAX_JSONL_LINE_BYTES without unbounded allocation."""
+    raw = stream.readline(MAX_JSONL_LINE_BYTES + 1)
+    if len(raw) > MAX_JSONL_LINE_BYTES:
+        raise ValueError(f"JSONL record exceeds {MAX_JSONL_LINE_BYTES} bytes in {_clip_path(source)} line {lineno}")
+    return raw
+
+
+def _iter_bounded_jsonl_lines(stream, *, source, budget):
+    """Yield (offset, lineno, raw_line) for non-blank JSONL lines under shared byte,
+    physical-line (covering blank lines), and record budgets."""
+    lineno = 0
+    while True:
+        offset = stream.tell()
+        raw_line = _read_bounded_line(stream, source=source, lineno=lineno + 1)
+        if not raw_line:
+            break
+        lineno += 1
+        budget.consume_line(len(raw_line), source=source, lineno=lineno)
+        if not raw_line.strip(b" \t\r\n"):
+            continue
+        budget.consume_record(source=source, lineno=lineno)
+        yield offset, lineno, raw_line
+
+
+def _reject_duplicate_keys(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate JSON key {_clip_excerpt(k)}")
+        obj[k] = v
+    return obj
+
+
+def _reject_json_constant(val):
+    raise ValueError(f"nonstandard JSON constant {_clip_excerpt(val)}")
+
+
+class _ExactFloat(float):
+    """Float carrying its exact parsed Decimal lexeme for lossless range validation."""
+
+    __slots__ = ("decimal",)
+
+    def __new__(cls, val, dec):
+        obj = super().__new__(cls, val)
+        obj.decimal = dec
+        return obj
+
+
+def _parse_finite_float(s):
+    if len(s) > MAX_FLOAT_CHARS:
+        raise ValueError(f"JSON float exceeds {MAX_FLOAT_CHARS} chars")
+    try:
+        dec = Decimal(s)
+    except InvalidOperation:
+        raise ValueError(f"invalid JSON float {_clip_excerpt(s)}") from None
+    if not dec.is_finite():
+        raise ValueError(f"non-finite JSON float {_clip_excerpt(s)}")
+    val = float(s)
+    if not math.isfinite(val):
+        raise ValueError(f"non-finite JSON float {_clip_excerpt(s)}")
+    if dec != 0 and val == 0.0:
+        raise ValueError(f"underflowing JSON float {_clip_excerpt(s)}")
+    return _ExactFloat(val, dec)
+
+
+def _parse_bounded_int(s):
+    if s == "-0":
+        raise ValueError("negative zero JSON integer rejected")
+    digits = s[1:] if s.startswith("-") else s
+    if len(digits) > MAX_INT_DIGITS:
+        raise ValueError(f"JSON integer exceeds {MAX_INT_DIGITS} digits")
+    return int(s)
+
+
+def _validate_unicode_scalar(text, field_name):
+    try:
+        text.encode("utf-8", errors="strict")
+    except UnicodeEncodeError:
+        raise ValueError(f"invalid Unicode scalar in {field_name}") from None
+
+
+def _check_json_tree(obj, max_depth=MAX_JSON_DEPTH):
+    """Iteratively enforce nesting depth and valid Unicode scalars across every key and string."""
+    stack = [(obj, 1)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > max_depth:
+            raise ValueError(f"JSON nesting exceeds {max_depth}")
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if isinstance(k, str):
+                    _validate_unicode_scalar(k, "JSON key")
+                if isinstance(v, str):
+                    _validate_unicode_scalar(v, "JSON string")
+                elif isinstance(v, (dict, list)):
+                    stack.append((v, depth + 1))
+        elif isinstance(cur, list):
+            for v in cur:
+                if isinstance(v, str):
+                    _validate_unicode_scalar(v, "JSON string")
+                elif isinstance(v, (dict, list)):
+                    stack.append((v, depth + 1))
+
+
+def parse_strict_json_object(raw_line, *, source, lineno):
+    """Decode one bounded JSONL record strictly as a UTF-8 JSON object with
+    duplicate-key, exact-Decimal finite-float, bounded-int, Unicode-scalar, and depth guards."""
+    src_diag = _clip_path(source)
+    if isinstance(raw_line, bytes):
+        if len(raw_line) > MAX_JSONL_LINE_BYTES:
+            raise ValueError(f"JSONL record exceeds {MAX_JSONL_LINE_BYTES} bytes in {src_diag} line {lineno}")
+        try:
+            text = raw_line.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            raise ValueError(f"invalid UTF-8 in {src_diag} line {lineno}") from None
+    elif isinstance(raw_line, str):
+        try:
+            raw_bytes = raw_line.encode("utf-8", errors="strict")
+        except UnicodeEncodeError:
+            raise ValueError(f"invalid Unicode scalar in {src_diag} line {lineno}") from None
+        if len(raw_bytes) > MAX_JSONL_LINE_BYTES:
+            raise ValueError(f"JSONL record exceeds {MAX_JSONL_LINE_BYTES} bytes in {src_diag} line {lineno}")
+        text = raw_line
+    else:
+        raise ValueError(f"expected str or bytes record in {src_diag} line {lineno}")
+    try:
+        obj = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
+            parse_int=_parse_bounded_int,
+        )
+        _check_json_tree(obj)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"invalid JSON in {src_diag} line {lineno}: {_clip_excerpt(exc)}") from None
+    if not isinstance(obj, dict):
+        raise ValueError(f"expected JSON object in {src_diag} line {lineno}, got {type(obj).__name__}")
+    return obj
+
+
+def _read_lean_qualified_name(text, i):
+    """Read a dot-separated Lean identifier/guillemet path starting at i."""
+    n = len(text)
+    segments = []
+    first_quoted = False
+    while i < n:
+        ch = text[i]
+        if ch == "«":
+            if not segments:
+                first_quoted = True
+            end_q = text.find("»", i + 1)
+            if end_q == -1:
+                return None, False, i, "unterminated Lean quoted identifier"
+            segments.append(text[i + 1 : end_q])
+            i = end_q + 1
+        elif ch.isalpha() or ch == "_":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in "_'"):
+                j += 1
+            segments.append(text[i:j])
+            i = j
+        else:
+            break
+        if i + 1 < n and text[i] == "." and (text[i + 1] == "«" or text[i + 1].isalpha() or text[i + 1] == "_"):
+            i += 1
+            continue
+        break
+    return segments, first_quoted, i, None
+
+
+def _is_definitions_root_path(segments):
+    idx = 0
+    while idx < len(segments) and segments[idx] == "_root_":
+        idx += 1
+    return idx < len(segments) and segments[idx].lower() == "definitions"
+
+
+def _consume_lean_char_literal(text, i):
+    """If text[i:] starts a Lean 4 character literal ('x', '\\\"', '\\x22', '\\u0022'),
+    return the index immediately after its closing quote; otherwise return -1."""
+    n = len(text)
+    if i + 2 >= n or text[i] != "'":
+        return -1
+    if text[i + 1] == "\\":
+        j = i + 2
+        if j >= n:
+            return -1
+        esc = text[j]
+        if esc == "x":
+            if j + 3 < n and all(c in "0123456789abcdefABCDEF" for c in text[j + 1 : j + 3]) and text[j + 3] == "'":
+                return j + 4
+            return -1
+        if esc == "u":
+            if j + 5 < n and all(c in "0123456789abcdefABCDEF" for c in text[j + 1 : j + 5]) and text[j + 5] == "'":
+                return j + 6
+            return -1
+        if j + 1 < n and text[j + 1] == "'":
+            return j + 2
+        return -1
+    if text[i + 1] not in ("'", "\\", "\n", "\r") and text[i + 2] == "'":
+        return i + 3
+    return -1
+
+
+def _scan_platform_namespace_directive(text):
+    """Linear O(n) Lean-aware lexical scan detecting `import`, `open`, `namespace`,
+    or `export` directives targeting root `Definitions`, handling Lean char literals,
+    string literals, raw strings (r#\"...\"#), line comments, and nested block comments.
+    Fails closed on unterminated comments, strings, or raw strings."""
+    n = len(text)
+    i = 0
+    state = None  # None | "import" | "open" | "namespace" | "export"
+    open_seen_ns = False
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "r":
+            j = i + 1
+            while j < n and text[j] == "#":
+                j += 1
+            if j < n and text[j] == '"':
+                hashes = j - (i + 1)
+                close_delim = '"' + ("#" * hashes)
+                pos = text.find(close_delim, j + 1)
+                if pos == -1:
+                    return "unterminated Lean raw string"
+                i = pos + len(close_delim)
+                state = None
+                open_seen_ns = False
+                continue
+        if ch == "'":
+            end_ch = _consume_lean_char_literal(text, i)
+            if end_ch != -1:
+                i = end_ch
+            else:
+                i += 1
+            state = None
+            open_seen_ns = False
+            continue
+        if ch == '"':
+            i += 1
+            closed = False
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                return "unterminated Lean string literal"
+            state = None
+            open_seen_ns = False
+            continue
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            nl = text.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "-":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "-":
+                    depth += 1
+                    i += 2
+                elif text[i] == "-" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            if depth > 0:
+                return "unterminated Lean block comment"
+            continue
+        if ch == "«" or ch.isalpha() or ch == "_":
+            segments, first_quoted, i, error = _read_lean_qualified_name(text, i)
+            if error is not None:
+                return error
+            single_kw = segments[0] if len(segments) == 1 and not first_quoted else None
+            if state == "import":
+                if _is_definitions_root_path(segments):
+                    return "platform artifact 'Definitions' directive"
+                if single_kw in LEAN_IMPORT_MODIFIERS:
+                    continue
+                if single_kw in ("import", "open", "namespace", "export"):
+                    state = single_kw
+                    open_seen_ns = False
+                else:
+                    state = None
+            elif state in ("namespace", "export"):
+                if _is_definitions_root_path(segments):
+                    return "platform artifact 'Definitions' directive"
+                if single_kw in ("import", "open", "namespace", "export"):
+                    state = single_kw
+                    open_seen_ns = False
+                else:
+                    state = None
+            elif state == "open":
+                if _is_definitions_root_path(segments):
+                    return "platform artifact 'Definitions' directive"
+                if single_kw == "scoped" and not open_seen_ns:
+                    continue
+                if single_kw in LEAN_OPEN_TERMINATORS:
+                    state = None
+                    open_seen_ns = False
+                elif single_kw in ("import", "open", "namespace", "export"):
+                    state = single_kw
+                    open_seen_ns = False
+                else:
+                    open_seen_ns = True
+            else:
+                if single_kw in ("import", "open", "namespace", "export"):
+                    state = single_kw
+                    open_seen_ns = False
+            continue
+        state = None
+        open_seen_ns = False
+        i += 1
+    return None
+
+
+def _has_platform_namespace_directive(text):
+    return _scan_platform_namespace_directive(text) is not None
+
+
+_has_definitions_import = _has_platform_namespace_directive
+
+
+def check_pure_math_row(prompt, completion, *, extra_fields=()):
+    """Lexical pure-math hygiene check. Rejects missing/non-string/blank/oversized
+    required fields, platform-coupled imports/namespaces/headers/identifiers or
+    unterminated lexical constructs across all fields, and prohibited completion tokens."""
+    for field_name, text, required in (
+        ("prompt", prompt, True),
+        ("completion", completion, True),
+        *((name, val, False) for name, val in extra_fields),
+    ):
+        if not isinstance(text, str):
+            return f"non-string {field_name} ({type(text).__name__})"
+        try:
+            _validate_unicode_scalar(text, field_name)
+        except ValueError as exc:
+            return str(exc)
+        if len(text) > MAX_FIELD_CHARS:
+            return f"oversized {field_name} ({len(text)} > {MAX_FIELD_CHARS} chars)"
+        if required and not text.strip():
+            return f"blank {field_name}"
+        if field_name == "module" and BARE_DEFINITIONS_MODULE_RE.match(text.strip()):
+            return "platform artifact 'Definitions' root namespace in module"
+        if INFOTREE_MODULE_HEADER_RE.search(text):
+            return f"platform artifact 'Module: Definitions' header in {field_name}"
+        scan_reason = _scan_platform_namespace_directive(text)
+        if scan_reason is not None:
+            return f"{scan_reason} in {field_name}"
+        if PLATFORM_ARTIFACT_RE.search(text):
+            return f"platform artifact (Definitions/Def_*/desk marker) in {field_name}"
+    if UNSOUND_COMPLETION_RE.search(completion):
+        return "unsound token (prohibited keyword) in completion"
+    return None
+
+
+def assert_pure_math_row(prompt, completion, *, source, lineno, extra_fields=()):
+    reason = check_pure_math_row(prompt, completion, extra_fields=extra_fields)
+    if reason is not None:
+        raise ValueError(f"Pure-math LoRA hygiene rejected {_clip_path(source)} line {lineno}: {reason}")
+
+
+def _optional_str_field(record, key, *, source, lineno):
+    if key not in record:
+        return ""
+    val = record[key]
+    if not isinstance(val, str):
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {_clip_path(source)} line {lineno}: non-string {key} ({type(val).__name__})"
+        )
+    return val
+
+
+def load_proof_body_rows(path, *, budget=None):
+    rows = []
+    budget = _IngestionBudget() if budget is None else budget
+    with _open_regular_readonly(path) as f:
+        for _, lineno, raw_line in _iter_bounded_jsonl_lines(f, source=path, budget=budget):
+            r = parse_strict_json_object(raw_line, source=path, lineno=lineno)
+            keys = set(r)
+            if keys == SFT_PC_KEYS:
+                prompt, completion, source = r["prompt"], r["completion"], "repair_trace"
+            elif keys == SFT_DIFF_KEYS:
+                prompt, completion, source = r["failed_code"], r["repaired_code"], "diff"
+            else:
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {_clip_path(path)} line {lineno}: unsupported SFT schema keys {_format_key_list(keys)}"
+                )
+            assert_pure_math_row(prompt, completion, source=path, lineno=lineno)
+            rows.append({"prompt": prompt, "completion": completion, "source": source})
     return rows
 
 
-def info_pool(path, size, seed):
-    # Store offsets only. Allocate proportional quotas by largest remainder.
+def _parse_infotree_record(raw_line, *, source, lineno, build_features=False):
+    src_diag = _clip_path(source)
+    row = parse_strict_json_object(raw_line, source=source, lineno=lineno)
+    unexpected = set(row) - INFOTREE_ALLOWED_KEYS
+    if unexpected:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: unexpected InfoTree keys {_format_key_list(unexpected)}"
+        )
+    if "tactic" not in row or "goals_before" not in row:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: missing required tactic or goals_before"
+        )
+    raw_tactic = row["tactic"]
+    if not isinstance(raw_tactic, str):
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: non-string tactic ({type(raw_tactic).__name__})"
+        )
+    if len(raw_tactic) > MAX_FIELD_CHARS:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: oversized tactic ({len(raw_tactic)} > {MAX_FIELD_CHARS} chars)"
+        )
+    raw_goals = row["goals_before"]
+    if isinstance(raw_goals, str):
+        gb = raw_goals
+    elif isinstance(raw_goals, list):
+        if not raw_goals:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: empty goals_before list"
+            )
+        if len(raw_goals) > MAX_INFOTREE_GOALS:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: goals_before exceeds {MAX_INFOTREE_GOALS} entries"
+            )
+        for idx, item in enumerate(raw_goals):
+            if not isinstance(item, str):
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: non-string goals_before[{idx}] ({type(item).__name__})"
+                )
+        gb = "\n".join(raw_goals)
+    else:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: invalid goals_before ({type(raw_goals).__name__})"
+        )
+    if len(gb) > MAX_FIELD_CHARS:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: oversized goals_before ({len(gb)} > {MAX_FIELD_CHARS} chars)"
+        )
+    tactic = raw_tactic.strip()
+    if not tactic or not gb.strip():
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: blank tactic or goals_before"
+        )
+    module = _optional_str_field(row, "module", source=source, lineno=lineno)
+    decl_name = _optional_str_field(row, "decl_name", source=source, lineno=lineno)
+    if "constants_used" not in row:
+        consts = []
+    else:
+        consts = row["constants_used"]
+        if not isinstance(consts, list) or len(consts) > MAX_INFOTREE_CONSTANTS:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: invalid constants_used"
+            )
+        for idx, c in enumerate(consts):
+            if not isinstance(c, str):
+                raise ValueError(
+                    f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: non-string constants_used[{idx}]"
+                )
+    # Validate raw fields first for exact field attribution, then the constructed prompt for replay parity.
+    assert_pure_math_row(
+        gb,
+        tactic,
+        source=source,
+        lineno=lineno,
+        extra_fields=(("module", module), ("decl_name", decl_name)),
+    )
+    prompt = f"Module: {module}\nDeclaration: {decl_name}\nGoal state:\n{gb}\nEmit the next Lean 4 tactic:"
+    assert_pure_math_row(prompt, tactic, source=source, lineno=lineno)
+    for c in consts:
+        reason = check_pure_math_row("ok", "ok", extra_fields=(("constants_used", c),))
+        if reason is not None:
+            raise ValueError(f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: {reason}")
+    head = re.match(r"[\w'.!?]+|\S", tactic)[0]
+    base_count = 1 + len(consts)
+    features = Counter([("head", head), *(("const", c) for c in consts)]) if build_features else None
+    total_features = base_count
+    for m_tok in re.finditer(r"[\w'.]+|[^\s\w]", gb):
+        total_features += 1
+        if total_features > MAX_INFOTREE_FEATURES:
+            raise ValueError(
+                f"Pure-math LoRA hygiene rejected {src_diag} line {lineno}: InfoTree features exceed {MAX_INFOTREE_FEATURES}"
+            )
+        if build_features:
+            features[("goal", m_tok.group(0))] += 1
+    if not build_features:
+        return head, None, total_features
+    return head, dict(prompt=prompt, completion=tactic, source="infotree"), (features, total_features)
+
+
+def info_pool(path, size, seed, *, budget=None):
+    # Pass 1: validate records and index (offset, lineno, raw_sha256, feature_count) without materializing features.
+    if type(size) is not int or size < 1:
+        raise ValueError("Invalid InfoTree pool size")
+    path_diag = _clip_path(path)
     strata = defaultdict(list)
-    with open(path, 'rb') as stream:
-        while True:
-            offset = stream.tell()
-            line = stream.readline()
-            if not line:
-                break
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            tactic = (row.get('tactic') or '').strip()
-            if tactic and row.get('goals_before'):
-                head = re.match(r"[\w'.!?]+|\S", tactic)[0]
-                strata[head].append(offset)
+    budget = _IngestionBudget() if budget is None else budget
+    with _open_regular_readonly(path) as stream:
+        for offset, lineno, line in _iter_bounded_jsonl_lines(stream, source=path, budget=budget):
+            head, _, feat_count = _parse_infotree_record(line, source=path, lineno=lineno, build_features=False)
+            digest = hashlib.sha256(line).digest()
+            strata[head].append((offset, lineno, digest, feat_count))
         n = sum(map(len, strata.values()))
         if not n:
             raise ValueError("No eligible InfoTree rows")
         size = min(size, n)
+        if size > MAX_INFOTREE_POOL_SIZE:
+            raise ValueError(f"InfoTree selected pool exceeds {MAX_INFOTREE_POOL_SIZE} rows in {path_diag}")
         quotas = {h: size * len(v) // n for h, v in strata.items()}
         order = sorted(strata, key=lambda h: -(size * len(strata[h]) % n))
         for h in order[:size - sum(quotas.values())]:
             quotas[h] += 1
         rng = random.Random(seed)
-        offsets = [(i, h) for h, v in strata.items() for i in rng.sample(v, quotas[h])]
+        selected = [entry for h, v in strata.items() for entry in rng.sample(v, quotas[h])]
+        planned_features = sum(entry[3] for entry in selected)
+        if planned_features > MAX_INFOTREE_TOTAL_FEATURES:
+            raise ValueError(
+                f"InfoTree selected features ({planned_features}) exceed {MAX_INFOTREE_TOTAL_FEATURES} in {path_diag}"
+            )
         pool = []
-        for offset, head in sorted(offsets):
+        materialized_features = 0
+        for offset, rec_lineno, expected_digest, _ in sorted(selected):
             stream.seek(offset)
-            row = json.loads(stream.readline())
-            goals = row['goals_before']
-            gb = goals if isinstance(goals, str) else '\n'.join(goals)
-            prompt = f"Module: {row.get('module','')}\nDeclaration: {row.get('decl_name','')}\nGoal state:\n{gb}\nEmit the next Lean 4 tactic:"
-            features = [('head', head)]
-            features.extend(('const', c) for c in row.get('constants_used') or [])
-            features.extend(('goal', t) for t in re.findall(r"[\w'.]+|[^\s\w]", gb))
-            pool.append((dict(prompt=prompt, completion=row['tactic'].strip(), source='infotree'), features))
+            raw_line = _read_bounded_line(stream, source=path, lineno=rec_lineno)
+            if hashlib.sha256(raw_line).digest() != expected_digest:
+                raise ValueError(f"InfoTree record mutated between indexing and sampling in {path_diag} line {rec_lineno}")
+            _, row_dict, (features, feat_count) = _parse_infotree_record(
+                raw_line, source=path, lineno=rec_lineno, build_features=True
+            )
+            materialized_features += feat_count
+            if materialized_features > MAX_INFOTREE_TOTAL_FEATURES:
+                raise ValueError(
+                    f"InfoTree selected features exceed {MAX_INFOTREE_TOTAL_FEATURES} in {path_diag} line {rec_lineno}"
+                )
+            pool.append((row_dict, features))
         rng.shuffle(pool)
         return pool
 
@@ -138,15 +885,89 @@ def celf(sim, k):
     return chosen, gamma, evaluations
 
 
-def select_info(args, sft_count):
+def _validate_bounded_int(val, name, *, min_val=None, max_val=None):
+    """Require a native integer representable by the strict JSON reader."""
+    if type(val) is not int:
+        raise ValueError(f"Invalid {name}: expected integer")
+    # Check the magnitude before conversion, including integers beyond Python's
+    # own decimal conversion limit.
+    if abs(val) >= 10 ** MAX_INT_DIGITS:
+        raise ValueError(f"Invalid {name}: exceeds {MAX_INT_DIGITS} digits")
+    if ((min_val is not None and val < min_val) or
+            (max_val is not None and val > max_val)):
+        raise ValueError(f"Invalid {name}: out of range")
+    return val
+
+
+def _requested_infotree_sample_size(sft_count, *, infotree_ratio, craig_coreset, craig_pool_size):
+    """Compute the producer's requested pool ceiling, shared with replay."""
+    if (type(infotree_ratio) not in (int, float) or
+            not (0 < infotree_ratio < 1)):
+        raise ValueError("Invalid infotree_ratio: expected a finite value strictly between zero and one")
+    if type(craig_coreset) is not bool:
+        raise ValueError("Invalid craig_coreset: expected bool")
+    if craig_coreset:
+        size = craig_pool_size
+    else:
+        size = max(1, round(sft_count * infotree_ratio / (1 - infotree_ratio)))
+    return _validate_bounded_int(size, "requested InfoTree sample size", min_val=1,
+                                 max_val=MAX_INFOTREE_POOL_SIZE)
+
+
+def _validate_active_settings(args, *, pad_token_id, require_coreset_settings=False):
+    """Validate active settings independently of any untrusted replay metadata."""
+    active = {
+        'seed': _validate_bounded_int(getattr(args, 'seed', None), 'seed'),
+        'max_seq_len': _validate_bounded_int(getattr(args, 'max_seq_len', None),
+                                             'max_seq_len', min_val=8),
+        'pad_token_id': _validate_bounded_int(pad_token_id, 'pad_token_id'),
+    }
+    ratio = getattr(args, 'infotree_ratio', None)
+    if type(ratio) not in (int, float):
+        raise ValueError("Invalid infotree_ratio: expected int or float")
+    try:
+        ratio_dec = _exact_decimal(ratio)
+    except ValueError:
+        raise ValueError("Invalid infotree_ratio: expected finite number") from None
+    if ratio_dec.is_signed() or not (Decimal(0) <= ratio_dec < Decimal(1)):
+        raise ValueError("Invalid infotree_ratio: expected 0 <= ratio < 1")
+    active['infotree_ratio'] = ratio
+    if not require_coreset_settings:
+        return active
+    enabled = getattr(args, 'craig_coreset', None)
+    if type(enabled) is not bool:
+        raise ValueError("Invalid craig_coreset: expected bool")
+    budget = getattr(args, 'craig_budget', None)
+    if type(budget) not in (int, float):
+        raise ValueError("Invalid craig_budget: expected int or float")
+    try:
+        budget_dec = _exact_decimal(budget)
+    except ValueError:
+        raise ValueError("Invalid craig_budget: expected finite number") from None
+    if not (Decimal(0) < budget_dec <= Decimal(1)):
+        raise ValueError("Invalid craig_budget: expected 0 < budget <= 1")
+    active.update(
+        craig_coreset=enabled,
+        craig_budget=budget,
+        craig_pool_size=_validate_bounded_int(
+            getattr(args, 'craig_pool_size', None), 'craig_pool_size', min_val=1,
+            max_val=MAX_INFOTREE_POOL_SIZE if enabled else None,
+        ),
+    )
+    return active
+
+
+def select_info(args, sft_count, *, budget=None):
     start = time.process_time()
     enabled = args.craig_coreset
-    size = args.craig_pool_size if enabled else max(1, round(
-        sft_count * args.infotree_ratio / (1 - args.infotree_ratio)))
-    pool = info_pool(args.infotree_jsonl, size, args.seed)
+    size = _requested_infotree_sample_size(
+        sft_count, infotree_ratio=args.infotree_ratio, craig_coreset=enabled,
+        craig_pool_size=args.craig_pool_size,
+    )
+    pool = info_pool(args.infotree_jsonl, size, args.seed, budget=budget)
     selected, evaluations, possible = [], 0, 0
-    for offset in range(0, len(pool), 1500):
-        shard = pool[offset:offset + 1500]
+    for offset in range(0, len(pool), CRAIG_SHARD_SIZE):
+        shard = pool[offset:offset + CRAIG_SHARD_SIZE]
         n = len(shard)
         if enabled:
             k = max(1, round(args.craig_budget * n))
@@ -159,7 +980,7 @@ def select_info(args, sft_count):
     stats = dict(pool_rows=len(pool), selected_rows=len(selected),
                  total_gamma=sum(r['gamma'] for r in selected),
                  max_gamma=max(r['gamma'] for r in selected), celf_evals=evaluations,
-                 celf_skip_frac=1 - evaluations / possible if possible else 0,
+                 celf_skip_frac=1.0 - evaluations / possible if possible else 0.0,
                  cpu_sec=time.process_time() - start)
     return selected, stats
 
@@ -281,57 +1102,351 @@ def encode_rows(rows, tok, max_seq_len):
     return docs
 
 
+def _exact_decimal(val):
+    if type(val) is int:
+        return Decimal(val)
+    if isinstance(val, _ExactFloat):
+        return val.decimal
+    if type(val) is float:
+        if not math.isfinite(val):
+            raise ValueError("non-finite float")
+        return Decimal(str(val))
+    raise ValueError("expected finite number")
+
+
+def _coreset_shard_plan(pool_rows, craig_coreset, craig_budget):
+    """Derive exact per-shard (sizes, selection counts, possible CELF evals) matching select_info."""
+    full, rem = divmod(pool_rows, CRAIG_SHARD_SIZE)
+    shards = [CRAIG_SHARD_SIZE] * full + ([rem] if rem else [])
+    if craig_coreset:
+        shard_ks = [max(1, round(craig_budget * n)) for n in shards]
+        possible = sum(k * n - k * (k - 1) // 2 for n, k in zip(shards, shard_ks))
+    else:
+        shard_ks = list(shards)
+        possible = 0
+    return shards, shard_ks, possible
+
+
+def _validate_coreset_meta(replay, *, active, sft_count):
+    if not isinstance(replay, dict):
+        raise ValueError("Invalid coreset")
+    unexpected_meta = set(replay) - CORESET_META_KEYS
+    if unexpected_meta:
+        raise ValueError(f"Invalid coreset metadata keys {_format_key_list(unexpected_meta)}")
+    missing_meta = CORESET_META_KEYS - set(replay)
+    if missing_meta:
+        raise ValueError(f"Missing coreset metadata keys {_format_key_list(missing_meta)}")
+    _validate_bounded_int(replay['seed'], 'coreset metadata seed')
+    _validate_bounded_int(replay['max_seq_len'], 'coreset metadata max_seq_len', min_val=8)
+    _validate_bounded_int(replay['pad'], 'coreset metadata pad')
+    if (type(replay['craig_coreset']) is not bool or
+            not isinstance(replay['dataset_sha256'], str) or
+            not SHA256_HEX_RE.fullmatch(replay['dataset_sha256'])):
+        raise ValueError("Invalid coreset metadata field types or ranges")
+    try:
+        ratio_dec = _exact_decimal(replay['ratio'])
+        budget_dec = _exact_decimal(replay['craig_budget'])
+    except ValueError:
+        raise ValueError("Invalid coreset metadata field types or ranges") from None
+    if (not (Decimal(0) < ratio_dec < Decimal(1)) or
+            not (0 < replay['ratio'] < 1) or
+            not (Decimal(0) < budget_dec <= Decimal(1)) or
+            not (0 < replay['craig_budget'] <= 1) or
+            not (active['infotree_ratio'] > 0)):
+        raise ValueError("Invalid coreset metadata field types or ranges")
+    if (replay['seed'] != active['seed'] or
+            replay['max_seq_len'] != active['max_seq_len'] or
+            replay['pad'] != active['pad_token_id'] or
+            ratio_dec != _exact_decimal(active['infotree_ratio']) or
+            replay['ratio'] != active['infotree_ratio'] or
+            replay['craig_coreset'] is not active['craig_coreset'] or
+            budget_dec != _exact_decimal(active['craig_budget']) or
+            replay['craig_budget'] != active['craig_budget']):
+        raise ValueError("Coreset replay metadata does not match active training settings")
+    requested_size = _requested_infotree_sample_size(
+        sft_count, infotree_ratio=active['infotree_ratio'],
+        craig_coreset=active['craig_coreset'], craig_pool_size=active['craig_pool_size'],
+    )
+    stats = replay['stats']
+    if not isinstance(stats, dict):
+        raise ValueError("Invalid coreset stats")
+    unexpected_stats = set(stats) - CORESET_STATS_KEYS
+    if unexpected_stats:
+        raise ValueError(f"Invalid coreset stats keys {_format_key_list(unexpected_stats)}")
+    missing_stats = CORESET_STATS_KEYS - set(stats)
+    if missing_stats:
+        raise ValueError(f"Missing coreset stats keys {_format_key_list(missing_stats)}")
+    for k in ('selected_rows', 'total_gamma', 'pool_rows', 'max_gamma'):
+        _validate_bounded_int(stats[k], f'coreset stat {k}', min_val=1,
+                              max_val=MAX_INFOTREE_POOL_SIZE)
+    pool_rows = stats['pool_rows']
+    if pool_rows > requested_size:
+        raise ValueError(f"Invalid coreset stat pool_rows: exceeds requested sample size {requested_size}")
+    selected_rows = stats['selected_rows']
+    total_gamma = stats['total_gamma']
+    max_gamma = stats['max_gamma']
+    shards, shard_ks, possible = _coreset_shard_plan(
+        pool_rows, active['craig_coreset'], active['craig_budget'],
+    )
+    if total_gamma != pool_rows or selected_rows != sum(shard_ks):
+        raise ValueError("Invalid coreset aggregate counts")
+    max_feasible_gamma = max(n - k + 1 for n, k in zip(shards, shard_ks))
+    if max_gamma > max_feasible_gamma or max_gamma * selected_rows < total_gamma:
+        raise ValueError("Invalid coreset stat max_gamma")
+    _validate_bounded_int(stats['celf_evals'], 'coreset stat celf_evals',
+                          min_val=0, max_val=possible)
+    try:
+        skip_dec = _exact_decimal(stats['celf_skip_frac'])
+    except ValueError:
+        raise ValueError("Invalid coreset stat celf_skip_frac") from None
+    skip_f = float(stats['celf_skip_frac'])
+    if (skip_dec.is_signed() or not (Decimal(0) <= skip_dec <= Decimal(1)) or
+            not math.isfinite(skip_f) or not (0.0 <= skip_f <= 1.0)):
+        raise ValueError("Invalid coreset stat celf_skip_frac")
+    stats['celf_skip_frac'] = skip_f
+    if not replay['craig_coreset']:
+        if stats['celf_evals'] != 0 or skip_dec != Decimal(0) or max_gamma != 1:
+            raise ValueError("Invalid coreset uniform-mode stats")
+    else:
+        evals = stats['celf_evals']
+        if evals < pool_rows or skip_dec >= Decimal(1) or skip_f >= 1.0:
+            raise ValueError("Invalid coreset CRAIG-mode stats")
+        expected_skip_f = 1.0 - evals / possible
+        if skip_dec != Decimal(str(expected_skip_f)) or skip_f != expected_skip_f:
+            raise ValueError("Invalid coreset CRAIG-mode stats")
+    try:
+        cpu_dec = _exact_decimal(stats['cpu_sec'])
+    except ValueError:
+        raise ValueError("Invalid coreset stat cpu_sec") from None
+    cpu_f = float(stats['cpu_sec'])
+    if cpu_dec.is_signed() or cpu_dec < Decimal(0) or not math.isfinite(cpu_f) or cpu_f < 0.0:
+        raise ValueError("Invalid coreset stat cpu_sec")
+    stats['cpu_sec'] = cpu_f
+    return stats, shards, shard_ks
+
+
+def _validate_coreset_row(r, *, source, lineno):
+    if ('gamma' not in r or type(r['gamma']) is not int or
+            not (1 <= r['gamma'] <= CRAIG_SHARD_SIZE) or r.get('source') != 'infotree'):
+        raise ValueError("Invalid coreset")
+    unexpected = set(r) - CORESET_ALLOWED_KEYS
+    if unexpected:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {_clip_path(source)} line {lineno}: unexpected coreset keys {_format_key_list(unexpected)}"
+        )
+    if 'prompt' not in r or 'completion' not in r:
+        raise ValueError(
+            f"Pure-math LoRA hygiene rejected {_clip_path(source)} line {lineno}: missing required prompt or completion"
+        )
+    module = _optional_str_field(r, 'module', source=source, lineno=lineno)
+    decl_name = _optional_str_field(r, 'decl_name', source=source, lineno=lineno)
+    assert_pure_math_row(
+        r['prompt'],
+        r['completion'],
+        source=source,
+        lineno=lineno,
+        extra_fields=(('module', module), ('decl_name', decl_name)),
+    )
+
+
+def _write_coreset_stream(fd, info, meta, *, max_bytes=None, max_lines=None, max_records=None):
+    byte_cap = MAX_DATASET_BYTES if max_bytes is None else max_bytes
+    line_cap = MAX_DATASET_PHYSICAL_LINES if max_lines is None else max_lines
+    rec_cap = MAX_DATASET_RECORDS if max_records is None else max_records
+    if len(info) > rec_cap or len(info) > line_cap:
+        raise ValueError(f"Serialized coreset exceeds remaining replay record/line budget ({len(info)} > {min(rec_cap, line_cap)})")
+    total_written = 0
+    with os.fdopen(fd, 'wb', closefd=False) as f:
+        for i, row in enumerate(info):
+            _validate_bounded_int(row.get('gamma'), 'coreset gamma', min_val=1,
+                                  max_val=CRAIG_SHARD_SIZE)
+            line_bytes = (json.dumps(row if i else dict(row, _metadata=meta), allow_nan=False) + '\n').encode('utf-8')
+            if len(line_bytes) > MAX_JSONL_LINE_BYTES:
+                raise ValueError(f"Serialized coreset record {i + 1} exceeds {MAX_JSONL_LINE_BYTES} bytes")
+            total_written += len(line_bytes)
+            if total_written > byte_cap:
+                raise ValueError(f"Serialized coreset exceeds remaining replay byte budget ({byte_cap} bytes)")
+            f.write(line_bytes)
+        f.flush()
+        os.fsync(fd)
+
+
+def _publish_coreset_atomic(out_path, info, meta, *, max_bytes=None, max_lines=None, max_records=None):
+    """Publish a validated coreset file atomically without overwriting existing targets.
+    Walks and pins every ancestor component via dir_fd + O_DIRECTORY|O_NOFOLLOW and
+    publishes an unnamed O_TMPFILE inode directly via /proc/self/fd linkat; fails closed
+    when descriptor-bound publication primitives are unavailable."""
+    if not info:
+        raise ValueError("Cannot save empty coreset")
+
+    out_path = Path(out_path)
+    if "\x00" in os.fspath(out_path):
+        raise ValueError("Invalid coreset destination path: embedded NUL")
+    if any(p == ".." for p in out_path.parts):
+        raise ValueError(f"Invalid coreset destination path: {_clip_path(out_path)}")
+    name = out_path.name
+    if not name or name in (".", ".."):
+        raise ValueError(f"Invalid coreset destination path: {_clip_path(out_path)}")
+    if not hasattr(os, "O_TMPFILE") or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise ValueError("platform lacks O_TMPFILE/O_NOFOLLOW/O_DIRECTORY required for descriptor-bound coreset publication")
+    # Path collapses repeated separators, including the two slashes in a URL.
+    # Restore that delimiter only for diagnostic redaction, never for filesystem I/O.
+    diag_path = os.fspath(out_path).replace(':/', '://')
+    dir_fd = _open_pinned_parent_dir(out_path.parent, create=True)
+    try:
+        try:
+            tmp_fd = os.open(".", os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=dir_fd)
+        except OSError as exc:
+            raise ValueError(
+                f"descriptor-bound O_TMPFILE coreset publication unavailable in {_clip_path(out_path.parent)} ({_safe_os_error(exc)})"
+            ) from None
+        try:
+            _write_coreset_stream(
+                tmp_fd, info, meta,
+                max_bytes=max_bytes, max_lines=max_lines, max_records=max_records,
+            )
+            try:
+                os.link(f"/proc/self/fd/{tmp_fd}", name, dst_dir_fd=dir_fd, follow_symlinks=True)
+            except FileExistsError:
+                raise FileExistsError(
+                    errno.EEXIST, f"coreset destination already exists: {_clip_path(diag_path)}"
+                ) from None
+        except FileExistsError as exc:
+            if exc.errno == errno.EEXIST and exc.__suppress_context__:
+                raise
+            raise ValueError(
+                f"cannot publish coreset {_clip_path(diag_path)} ({_safe_os_error(exc)})"
+            ) from None
+        except OSError as exc:
+            raise ValueError(
+                f"cannot publish coreset {_clip_path(diag_path)} ({_safe_os_error(exc)})"
+            ) from None
+        finally:
+            os.close(tmp_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def prepare_data(args, tok):
-    sft = load_proof_body_rows(args.train_jsonl)
+    pad_token_id = getattr(tok, 'pad_token_id', None)
+    active = _validate_active_settings(args, pad_token_id=pad_token_id)
+    if (args.load_coreset or args.save_coreset or
+            (args.infotree_jsonl and active['infotree_ratio'] > 0)):
+        active = _validate_active_settings(
+            args, pad_token_id=pad_token_id, require_coreset_settings=True,
+        )
+    budget = _IngestionBudget()
+    sft = load_proof_body_rows(args.train_jsonl, budget=budget)
+    val_rows = load_proof_body_rows(args.val_jsonl, budget=budget)
+    if not sft:
+        raise ValueError("Empty SFT dataset")
+    sft_val_bytes = budget.total_bytes
+    sft_val_lines = budget.total_lines
+    sft_val_records = budget.total_records
     info, stats, replay = [], {}, None
     if args.load_coreset:
-        with open(args.load_coreset, encoding='utf8') as f:
-            info = [json.loads(line) for line in f]
-        if not info or '_metadata' not in info[0]:
+        info = []
+        running_gamma = 0
+        max_gamma_seen = 0
+        shards, shard_ks = [], []
+        shard_idx = 0
+        shard_rows_seen = 0
+        shard_gamma_sum = 0
+        with _open_regular_readonly(args.load_coreset) as f:
+            for _, lineno, raw_line in _iter_bounded_jsonl_lines(f, source=args.load_coreset, budget=budget):
+                if replay is not None and len(info) >= stats['selected_rows']:
+                    raise ValueError("Invalid coreset")
+                r = parse_strict_json_object(raw_line, source=args.load_coreset, lineno=lineno)
+                if replay is None:
+                    if '_metadata' not in r:
+                        raise ValueError("Missing coreset metadata")
+                    replay = r.pop('_metadata')
+                    stats, shards, shard_ks = _validate_coreset_meta(
+                        replay, active=active, sft_count=len(sft),
+                    )
+                _validate_coreset_row(r, source=args.load_coreset, lineno=lineno)
+                if shard_idx >= len(shards):
+                    raise ValueError("Invalid coreset")
+                cur_n, cur_k = shards[shard_idx], shard_ks[shard_idx]
+                if r['gamma'] > stats['max_gamma'] or r['gamma'] > cur_n - cur_k + 1:
+                    raise ValueError("Invalid coreset stat max_gamma")
+                running_gamma += r['gamma']
+                if running_gamma > stats['total_gamma']:
+                    raise ValueError("Invalid coreset")
+                shard_rows_seen += 1
+                shard_gamma_sum += r['gamma']
+                if shard_gamma_sum > cur_n:
+                    raise ValueError("Invalid coreset shard gamma sum")
+                if shard_rows_seen == cur_k:
+                    if shard_gamma_sum != cur_n:
+                        raise ValueError("Invalid coreset shard gamma sum")
+                    shard_idx += 1
+                    shard_rows_seen = 0
+                    shard_gamma_sum = 0
+                if r['gamma'] > max_gamma_seen:
+                    max_gamma_seen = r['gamma']
+                info.append(r)
+        if replay is None:
             raise ValueError("Missing coreset metadata")
-        replay = info[0].pop('_metadata')
-        stats = replay['stats']
-        if (len(info) != stats['selected_rows'] or
-                any(type(r['gamma']) is not int or r['gamma'] < 1 or
-                    r['source'] != 'infotree' for r in info) or
-                sum(r['gamma'] for r in info) != stats['total_gamma'] or
-                stats['total_gamma'] != stats['pool_rows']):
+        if (len(info) != stats['selected_rows'] or running_gamma != stats['total_gamma'] or
+                shard_idx != len(shards) or shard_rows_seen != 0):
             raise ValueError("Invalid coreset")
-    elif args.infotree_jsonl and args.infotree_ratio:
-        info, stats = select_info(args, len(sft))
+        if stats['max_gamma'] != max_gamma_seen:
+            raise ValueError("Invalid coreset stat max_gamma")
+    elif args.infotree_jsonl and active['infotree_ratio'] > 0:
+        info, stats = select_info(args, len(sft), budget=budget)
 
     def mass(docs):
         return sum(d['weight'] * sum(y != -100 for y in d['labels']) for d in docs)
 
-    train, extra = encode_rows(sft, tok, args.max_seq_len), encode_rows(info, tok, args.max_seq_len)
+    train = encode_rows(sft, tok, active['max_seq_len'])
+    extra = encode_rows(info, tok, active['max_seq_len'])
     if not train:
         raise ValueError("Empty SFT dataset")
     if extra:
-        ratio = args.infotree_ratio
+        ratio = active['infotree_ratio']
         scale = mass(train) * ratio / ((1 - ratio) * mass(extra))
         for d in extra:
             d['weight'] *= scale
         train.extend(extra)
-    random.Random(args.seed).shuffle(train)
+    random.Random(active['seed']).shuffle(train)
     digest = hashlib.sha256()
     for doc in train:
         digest.update(json.dumps(doc, separators=(',', ':')).encode())
-    meta = dict(seed=args.seed, max_seq_len=args.max_seq_len, ratio=args.infotree_ratio,
-                pad=tok.pad_token_id, dataset_sha256=digest.hexdigest(), stats=stats)
-    if replay and meta != replay:
+    meta = None
+    if replay is not None or args.save_coreset:
+        meta = dict(
+            seed=active['seed'],
+            max_seq_len=active['max_seq_len'],
+            ratio=active['infotree_ratio'],
+            pad=active['pad_token_id'],
+            craig_coreset=active['craig_coreset'],
+            craig_budget=active['craig_budget'],
+            dataset_sha256=digest.hexdigest(),
+            stats=stats,
+        )
+    if replay is not None and meta != replay:
         raise ValueError("Coreset replay changed seed, settings or encoded training data")
-    if args.save_coreset:
-        Path(args.save_coreset).parent.mkdir(parents=True, exist_ok=True)
-        with open(args.save_coreset, 'x', encoding='utf8') as f:
-            for i, row in enumerate(info):
-                print(json.dumps(row if i else dict(row, _metadata=meta)), file=f)
-    bins, metrics = pack_examples(train, args.max_seq_len, tok.pad_token_id)
-    metrics.update(coreset=stats, dataset_sha256=digest.hexdigest(), seed=args.seed,
+    bins, metrics = pack_examples(train, active['max_seq_len'], active['pad_token_id'])
+    metrics.update(coreset=stats, dataset_sha256=digest.hexdigest(), seed=active['seed'],
                    dropped_examples=len(sft) + len(info) - len(train))
-    val = encode_rows(load_proof_body_rows(args.val_jsonl), tok, args.max_seq_len)
+    val = encode_rows(val_rows, tok, active['max_seq_len'])
     if not val:
         raise ValueError("Empty validation dataset")
-    return bins, pack_examples(val, args.max_seq_len, tok.pad_token_id)[0], metrics
+    val_bins = pack_examples(val, active['max_seq_len'], active['pad_token_id'])[0]
+    if args.save_coreset:
+        if not info:
+            raise ValueError("Cannot save empty coreset")
+        _validate_coreset_meta(meta, active=active, sft_count=len(sft))
+        _publish_coreset_atomic(
+            args.save_coreset,
+            info,
+            meta,
+            max_bytes=budget.max_bytes - sft_val_bytes,
+            max_lines=budget.max_lines - sft_val_lines,
+            max_records=budget.max_records - sft_val_records,
+        )
+    return bins, val_bins, metrics
 
 
 def write_json(path, data, mode="w"):

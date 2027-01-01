@@ -135,7 +135,7 @@ scripts/gpu/bootstrap_gpu_vm.sh --provision
 ```
 
 A nonempty `GCP_ZONES` overrides `GCP_ZONE`. Dry run prints every candidate.
-Only capacity failures advance to the next zone. For example, quota or
+Capacity failures and missing G2 machine types advance to the next zone. Quota or
 permission errors stop provisioning. Confirm creation succeeded and export
 `GCP_ZONE` with the actual zone shown by gcloud before SSH, copies or teardown.
 
@@ -158,7 +158,11 @@ To cut ephemeral `1×` Standard L4 cold start from **~12 min** (`~8 min` for
 for vLLM startup) toward **~2 min**, mirror model weights to GCS with a
 verified `SHA256SUMS` manifest and boot from a versioned prebaked serve-env
 disk image (preinstalled vLLM venv, no model weights baked into the image).
-Keep all VMs **Standard on-demand only**.
+Keep all VMs **Standard on-demand only**. Set `BILLING_PROJECT=billing-proj`
+to append `--billing-project` to local gcloud calls in either script.
+Provisioning and prebaking try the next candidate on capacity errors or
+when GCE reports that a G2 machine type `does not exist in zone`. Other
+invalid requests, quota errors and permission failures stop immediately.
 
 1. **Mirror weights to GCS (one-time per model revision).** Export
    `SUBLEMMA_MODELS_BUCKET` (or `MODEL_GCS_URI`) and optional `HF_REVISION`,
@@ -189,6 +193,17 @@ Keep all VMs **Standard on-demand only**.
    `sublemma-l4-serve-v<IMAGE_VERSION>`, family `sublemma-l4-serve`), and
    deletes the builder VM (including on failure via an `EXIT` trap).
 
+   Add `--no-ssh` (or set `PREBAKE_NO_SSH=1`) to install via a startup
+   script. Give the builder write access to a fresh `PREBAKE_RECEIPT_GCS_URI`
+   prefix (default `gs://$SUBLEMMA_MODELS_BUCKET/runs/prebake-$IMAGE_VERSION`).
+   Use a unique prefix per run to isolate logs. The operator polls
+   for `TERMINATED` every `PREBAKE_POLL_INTERVAL` seconds (default 30) for up
+   to `PREBAKE_TIMEOUT` seconds (default 900). Image creation requires
+   `receipt.json` with status `ok`, integer `exit_code == 0`, and a nonblank
+   vLLM version. The operator verifies that `image_name`, `image_version`,
+   `venv_root`, and the per-run `run_id` nonce match. Check `prebake.log`
+   under the same prefix on failure.
+
 3. **Provision from the prebaked image and pull verified weights.**
 
    ```bash
@@ -208,6 +223,7 @@ Keep all VMs **Standard on-demand only**.
      scripts/gpu/bootstrap_gpu_vm.sh --pull-model
    ```
 
+   Set `SHA256_JOBS` to 1–16 verification workers (default 1).
    `--pull-model` verifies `SHA256SUMS` strictly (rejecting missing, empty,
    symlinked, malformed, duplicate, or traversal entries and any hash
    mismatch) and **never** falls back to HuggingFace on a checksum or

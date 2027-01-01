@@ -6,7 +6,8 @@ usage() {
 Usage: bootstrap_gpu_vm.sh (--provision | --bootstrap | --pull-model) [--dry-run]
   --provision  Create a Standard on-demand L4 VM only. Set GCP_PROJECT,
                VM_NAME and GCP_ZONE or comma-separated GCP_ZONES. A nonempty
-               list takes priority, in order, on capacity errors only.
+               list takes priority, in order, on capacity errors or
+               when the G2 machine type is unavailable in a zone.
                Optional MACHINE_TYPE, IMAGE_PROJECT, IMAGE_FAMILY,
                PREBAKED_IMAGE, PREBAKED_IMAGE_FAMILY, PREBAKED_IMAGE_PROJECT,
                BOOT_DISK_SIZE and BOOT_DISK_TYPE.
@@ -14,10 +15,12 @@ Usage: bootstrap_gpu_vm.sh (--provision | --bootstrap | --pull-model) [--dry-run
                serving environments under VENV_ROOT (default $HOME/.venvs).
   --pull-model Pull model weights into MODEL_LOCAL_DIR from MODEL_GCS_URI (or
                SUBLEMMA_MODELS_BUCKET) with fail-closed SHA256SUMS
-               verification. Set ALLOW_HF_FALLBACK=1 to fall back to
+               verification (SHA256_JOBS=1..16, default 1).
+               Set ALLOW_HF_FALLBACK=1 to fall back to
                HuggingFace (MODEL_REPO, optional HF_REVISION) if GCS pull
                fails or no GCS URI is configured. Never falls back on a
                SHA256SUMS mismatch or missing/malformed manifest.
+  Optional BILLING_PROJECT adds --billing-project to local gcloud calls.
   --dry-run    Print shell-escaped commands without executing them.
   --help       Show this help.
 HELP
@@ -59,8 +62,8 @@ verify_sha256sums() {
     local dir=$1
     local manifest="$dir/SHA256SUMS"
     [[ -f $manifest && ! -L $manifest && -s $manifest ]] || die "missing, symlinked, or empty SHA256SUMS in $dir"
-    local line path count=0 cur part
-    local -a parts
+    local line path cur part
+    local -a parts entries=()
     local -A seen=()
     while IFS= read -r line || [[ -n $line ]]; do
         [[ -n $line ]] || die "blank line in SHA256SUMS"
@@ -78,10 +81,16 @@ verify_sha256sums() {
         done
         [[ -f "$dir/$path" && ! -L "$dir/$path" ]] || die "missing or symlinked model file: $path"
         seen[$path]=1
-        ((count += 1))
+        entries+=("$line")
     done <"$manifest"
-    ((count > 0)) || die "no entries in SHA256SUMS"
-    (cd -- "$dir" && sha256sum -c --strict SHA256SUMS) || die "SHA256SUMS verification failed in $dir"
+    ((${#entries[@]} > 0)) || die "no entries in SHA256SUMS"
+    if ((sha256_jobs == 1)); then
+        (cd -- "$dir" && sha256sum -c --strict SHA256SUMS) || die "SHA256SUMS verification failed in $dir"
+    else
+        printf '%s\0' "${entries[@]}" | (cd -- "$dir" &&
+            xargs -0 -r -n 1 -P "$sha256_jobs" sh -c 'printf "%s\n" "$1" | sha256sum -c --strict -' _) ||
+            die "SHA256SUMS verification failed in $dir"
+    fi
 }
 
 # Reject conflicting environment overrides even during a dry run.
@@ -100,9 +109,15 @@ while IFS= read -r key; do
     esac
 done < <(compgen -e)
 
+gce_name_pattern='^[a-z]([-a-z0-9]*[a-z0-9])?$'
+billing_flags=()
+if [[ -n ${BILLING_PROJECT:-} ]]; then
+    [[ $BILLING_PROJECT =~ $gce_name_pattern ]] || die "invalid BILLING_PROJECT"
+    billing_flags=(--billing-project="$BILLING_PROJECT")
+fi
+
 if [[ $mode == --provision ]]; then
     : "${GCP_PROJECT:?set GCP_PROJECT}" "${VM_NAME:?set VM_NAME}"
-    gce_name_pattern='^[a-z]([-a-z0-9]*[a-z0-9])?$'
     [[ $GCP_PROJECT =~ $gce_name_pattern ]] || die "invalid GCP_PROJECT"
     [[ $VM_NAME =~ $gce_name_pattern ]] || die "invalid VM_NAME"
     machine=${MACHINE_TYPE:-g2-standard-4}
@@ -158,7 +173,7 @@ if [[ $mode == --provision ]]; then
             "${image_flags[@]}"
             --boot-disk-size="${BOOT_DISK_SIZE:-100GB}" --boot-disk-type="${BOOT_DISK_TYPE:-pd-balanced}"
             --scopes=https://www.googleapis.com/auth/devstorage.read_write
-            --metadata=install-nvidia-driver=True)
+            --metadata=install-nvidia-driver=True "${billing_flags[@]}")
         if "$dry_run"; then
             run "${cmd[@]}"
             continue
@@ -172,15 +187,40 @@ if [[ $mode == --provision ]]; then
         error=${error%.}
         printf '%s' "$error" >&2
         case ${error,,} in
-            *quota*|*permission*|*denied*|*auth*|*forbidden*|*invalid*|*already*exist*) exit "$status" ;;
+            *quota*|*permission*|*denied*|*auth*|*forbidden*|*already*exist*) exit "$status" ;;
         esac
+        missing_machine_type="machine type with name ('${machine,,}'|\"${machine,,}\"|${machine,,}) does not exist in zone ('${zone,,}'|\"${zone,,}\"|${zone,,})([^a-z0-9_-]|$)"
+        machine_type_invalid_prefix="^[[:space:]]*(-[[:space:]]+)?invalid value for field 'resource\.machinetype':"
+        gce_bullet_line="^[[:space:]]*-[[:space:]]+"
+        is_missing_machine_type=false
+        has_other_error=false
+        while IFS= read -r line || [[ -n $line ]]; do
+            line_lc=${line,,}
+            if [[ $line_lc =~ $missing_machine_type ]]; then
+                is_missing_machine_type=true
+                # Remove only an anchored GCE resource.machineType prefix; any other
+                # "invalid" token on this line remains fatal.
+                if [[ $line_lc =~ $machine_type_invalid_prefix ]]; then
+                    rest=${line_lc#"${BASH_REMATCH[0]}"}
+                else
+                    rest=$line_lc
+                fi
+                [[ $rest != *invalid* ]] || has_other_error=true
+            elif [[ $line_lc == *invalid* || $line_lc =~ $gce_bullet_line ]]; then
+                has_other_error=true
+            fi
+        done <<< "$error"
+        if "$is_missing_machine_type" && ! "$has_other_error"; then
+            continue
+        fi
+        [[ ${error,,} != *invalid* ]] || exit "$status"
         capacity='(^|[^A-Z0-9_])(ZONE_)?RESOURCE_POOL_EXHAUSTED(_WITH_DETAILS)?([^A-Z0-9_]|$)'
         if [[ ! $error =~ $capacity && $error != *"does not have enough resources available to fulfill the request"* ]]; then
             exit "$status"
         fi
     done
     if ! "$dry_run"; then
-        printf 'error: capacity exhausted in all zones (%s)\n' "$candidates" >&2
+        printf 'error: capacity exhausted in all zones (or machine type unavailable) (%s)\n' "$candidates" >&2
         exit "$status"
     fi
 elif [[ $mode == --bootstrap ]]; then
@@ -194,6 +234,8 @@ elif [[ $mode == --bootstrap ]]; then
     run python3.12 -m venv "$root/serve"
     run "$root/serve/bin/python" -m pip install vllm
 else
+    sha256_jobs=${SHA256_JOBS-1}
+    [[ $sha256_jobs =~ ^([1-9]|1[0-6])$ ]] || die "invalid SHA256_JOBS (expected 1..16)"
     : "${MODEL_LOCAL_DIR:?set MODEL_LOCAL_DIR}"
     local_dir=$MODEL_LOCAL_DIR
     [[ $local_dir != -* ]] || die "invalid MODEL_LOCAL_DIR"
@@ -236,15 +278,17 @@ else
     run mkdir -p -- "$local_dir"
     if [[ -n $gcs_uri ]]; then
         if "$dry_run"; then
-            run gcloud storage rsync -r "$gcs_uri" "$local_dir"
-            printf '# verify %q/SHA256SUMS with sha256sum -c --strict\n' "$local_dir"
+            run gcloud storage rsync -r "$gcs_uri" "$local_dir" "${billing_flags[@]}"
+            printf '# verify %q/SHA256SUMS with sha256sum -c --strict' "$local_dir"
+            if ((sha256_jobs > 1)); then printf ' (jobs=%s)' "$sha256_jobs"; fi
+            printf '\n'
             if "$allow_hf_fallback"; then
                 printf '# fallback if GCS pull fails (never on SHA256SUMS error): '
                 run "${hf_cmd[@]}"
             fi
             exit 0
         fi
-        if gcloud storage rsync -r "$gcs_uri" "$local_dir"; then
+        if gcloud storage rsync -r "$gcs_uri" "$local_dir" "${billing_flags[@]}"; then
             verify_sha256sums "$local_dir"
             exit 0
         fi

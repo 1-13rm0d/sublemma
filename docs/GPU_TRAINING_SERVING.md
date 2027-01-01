@@ -282,8 +282,10 @@ python "${train[@]}" --load-coreset run/coreset.jsonl --resume-from-checkpoint "
 enforces fail-closed lexical pure-math hygiene and bounded strict JSONL
 ingestion across `--train-jsonl`, `--val-jsonl`, `--infotree-jsonl`, and
 `--load-coreset` before tokenization (rejecting platform-coupled namespaces
-such as `Definitions.*`, `Def_*` identifiers, desk markers, prohibited
-completion tokens, and malformed/oversized inputs).
+such as `Definitions.*`, `OMAStatements.*`, and `PnpStatements.*`, `Def_*`
+identifiers, legacy desk wrappers such as `OMA.solution`/`PNP.solution` and
+`type_of% @OMA`/`type_of% @PNP`, desk markers, prohibited completion tokens,
+and malformed/oversized inputs).
 
 SFT train and validation rows must contain exactly the keys
 `{"prompt", "completion"}` or `{"failed_code", "repaired_code"}`, with no

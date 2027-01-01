@@ -38,21 +38,25 @@ MAX_DIAG_SCAN = 256
 MAX_URL_SCHEME_LEN = 32
 MAX_DIAG_KEYS = 4
 
+PLATFORM_ROOT_NAMESPACES = frozenset({"definitions", "omastatements", "pnpstatements"})
 PLATFORM_ARTIFACT_RE = re.compile(
-    r"(?:(?:(?<![\w.])|(?:«_root_»|_root_)\.)(?:«Definitions»|Definitions)\.[\w«]"
-    r"|(?:«_root_»|_root_)\.(?:«Definitions»|Definitions)(?![\w])"
+    r"(?:(?:(?<![\w.])|(?:«_root_»|_root_)\.)(?:«Definitions»|Definitions|«OMAStatements»|OMAStatements|«PnpStatements»|PnpStatements)\.[\w«]"
+    r"|(?:«_root_»|_root_)\.(?:«Definitions»|Definitions|«OMAStatements»|OMAStatements|«PnpStatements»|PnpStatements)(?![\w])"
     r"|(?<!\w)Def_\w+"
+    r"|(?<!\w)(?:OMA|PNP)\.(?:solution\b|S_\w+)"
+    r"|(?<!\w)S_mo_\w+"
+    r"|(?<!\w)type_of%\s*@?(?:OMA|PNP)(?:\.|\b)"
     r"|(?i:\bprove2\.?me\b"
     r"|\bmission_id\b"
     r"|\bopen-math-agents\b"
     r"|\bpequalnp\b))"
 )
 BARE_DEFINITIONS_MODULE_RE = re.compile(
-    r"^(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions)(?:\.|$)",
+    r"^(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions|«OMAStatements»|OMAStatements|«PnpStatements»|PnpStatements)(?:\.|$)",
     re.I,
 )
 INFOTREE_MODULE_HEADER_RE = re.compile(
-    r"(?m)^[ \t]*Module:[ \t]*(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions)(?:\.|[ \t\r]*$)",
+    r"(?m)^[ \t]*Module:[ \t]*(?:(?:«_root_»|_root_)\.)?(?:«Definitions»|Definitions|«OMAStatements»|OMAStatements|«PnpStatements»|PnpStatements)(?:\.|[ \t\r]*$)",
     re.I,
 )
 LEAN_IMPORT_MODIFIERS = frozenset({"all", "meta", "public", "private"})
@@ -447,7 +451,7 @@ def _is_definitions_root_path(segments):
     idx = 0
     while idx < len(segments) and segments[idx] == "_root_":
         idx += 1
-    return idx < len(segments) and segments[idx].lower() == "definitions"
+    return idx < len(segments) and segments[idx].lower() in PLATFORM_ROOT_NAMESPACES
 
 
 def _consume_lean_char_literal(text, i):
@@ -557,7 +561,7 @@ def _scan_platform_namespace_directive(text):
             single_kw = segments[0] if len(segments) == 1 and not first_quoted else None
             if state == "import":
                 if _is_definitions_root_path(segments):
-                    return "platform artifact 'Definitions' directive"
+                    return "platform artifact root namespace directive"
                 if single_kw in LEAN_IMPORT_MODIFIERS:
                     continue
                 if single_kw in ("import", "open", "namespace", "export"):
@@ -567,7 +571,7 @@ def _scan_platform_namespace_directive(text):
                     state = None
             elif state in ("namespace", "export"):
                 if _is_definitions_root_path(segments):
-                    return "platform artifact 'Definitions' directive"
+                    return "platform artifact root namespace directive"
                 if single_kw in ("import", "open", "namespace", "export"):
                     state = single_kw
                     open_seen_ns = False
@@ -575,7 +579,7 @@ def _scan_platform_namespace_directive(text):
                     state = None
             elif state == "open":
                 if _is_definitions_root_path(segments):
-                    return "platform artifact 'Definitions' directive"
+                    return "platform artifact root namespace directive"
                 if single_kw == "scoped" and not open_seen_ns:
                     continue
                 if single_kw in LEAN_OPEN_TERMINATORS:
@@ -624,14 +628,14 @@ def check_pure_math_row(prompt, completion, *, extra_fields=()):
         if required and not text.strip():
             return f"blank {field_name}"
         if field_name == "module" and BARE_DEFINITIONS_MODULE_RE.match(text.strip()):
-            return "platform artifact 'Definitions' root namespace in module"
+            return "platform artifact root namespace in module"
         if INFOTREE_MODULE_HEADER_RE.search(text):
-            return f"platform artifact 'Module: Definitions' header in {field_name}"
+            return f"platform artifact module header in {field_name}"
         scan_reason = _scan_platform_namespace_directive(text)
         if scan_reason is not None:
             return f"{scan_reason} in {field_name}"
         if PLATFORM_ARTIFACT_RE.search(text):
-            return f"platform artifact (Definitions/Def_*/desk marker) in {field_name}"
+            return f"platform artifact (root namespace/Def_*/legacy wrapper/desk marker) in {field_name}"
     if UNSOUND_COMPLETION_RE.search(completion):
         return "unsound token (prohibited keyword) in completion"
     return None

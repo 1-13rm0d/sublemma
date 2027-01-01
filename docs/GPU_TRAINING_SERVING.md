@@ -296,11 +296,14 @@ same pure-math hygiene checks as pre-tactic goals.
 `--load-coreset` requires all 8 `_metadata` keys (`seed`, `max_seq_len`,
 `ratio`, `pad`, `craig_coreset`, `craig_budget`, `dataset_sha256`, and `stats`)
 and all 7 `stats` fields matching the active training settings and producer
-sample-size bounds. If an older coreset lacks required metadata fields, keep
-the existing coreset and regenerate to a new path. Compare the old and new
-`_metadata.dataset_sha256` values before using `--resume-from-checkpoint`.
-If the digests differ or the old digest is unavailable, restart training
-instead of resuming. `--save-coreset` publishes atomically without overwrite
+sample-size bounds. If an older coreset lacks required metadata fields, leave
+the existing coreset and the interrupted run's output/checkpoint directory
+untouched. Regenerate with a separate `--output-dir` (e.g., `--output-dir
+run-regen`) and a new `--save-coreset` path. Stop that run once the coreset
+is written. Compare the old and new `_metadata.dataset_sha256` values before
+resuming. If they match, pass the regenerated coreset path to `--load-coreset`
+alongside `--resume-from-checkpoint`. If they differ or the old digest is
+unavailable, restart training instead of resuming. `--save-coreset` publishes atomically without overwrite
 using Linux `O_TMPFILE` and `/proc/self/fd` descriptor-pinned linking, and
 fails closed on filesystems or platforms lacking those primitives or when a
 destination already exists.

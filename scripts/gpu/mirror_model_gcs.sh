@@ -162,6 +162,33 @@ PY
 trap on_exit EXIT
 
 export DEBIAN_FRONTEND=noninteractive
+# Prevent unattended NVIDIA userspace upgrades from breaking NVML mid-run.
+if command -v systemctl >/dev/null 2>&1; then
+    for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+        systemctl mask "$unit" >/dev/null 2>&1 || true
+    done
+fi
+if [ -d /etc/apt/apt.conf.d ] && [ -w /etc/apt/apt.conf.d ] &&
+   [ ! -L /etc/apt/apt.conf.d/20auto-upgrades ] && [ ! -d /etc/apt/apt.conf.d/20auto-upgrades ]; then
+    (
+        set -e
+        tmp=$(mktemp /etc/apt/apt.conf.d/.20auto-upgrades.XXXXXX)
+        trap 'rm -f -- "$tmp"' EXIT
+        cat > "$tmp" <<'APT_CONFIG'
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+APT_CONFIG
+        chmod 0644 "$tmp"
+        mv -f -T "$tmp" /etc/apt/apt.conf.d/20auto-upgrades
+        trap - EXIT
+    )
+fi
 apt-get -o DPkg::Lock::Timeout=300 update
 apt-get -o DPkg::Lock::Timeout=300 install -y python3.12-dev g++ python3.12-venv
 mkdir -p "$venv_root"
@@ -409,7 +436,12 @@ else
     else
         # Build the remote install command with safely escaped venv_root.
         printf -v remote_venv '%q' "$venv_root"
-        remote_setup="set -euo pipefail; sudo apt-get update && sudo apt-get install -y python3.12-dev g++ python3.12-venv && sudo mkdir -p ${remote_venv} && sudo chown \"\$(id -u):\$(id -g)\" ${remote_venv} && python3.12 -m venv ${remote_venv}/serve && ${remote_venv}/serve/bin/python -m pip install --no-cache-dir vllm"
+        # Prevent unattended NVIDIA userspace upgrades from breaking NVML mid-run.
+        remote_setup=$(cat <<'REMOTE_SETUP'
+set -euo pipefail; sudo sh -c 'set -e; if command -v systemctl >/dev/null 2>&1; then for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do systemctl stop "$unit" >/dev/null 2>&1 || true; done; for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do systemctl disable "$unit" >/dev/null 2>&1 || true; done; for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do systemctl mask "$unit" >/dev/null 2>&1 || true; done; fi; if [ -d /etc/apt/apt.conf.d ] && [ -w /etc/apt/apt.conf.d ] && [ ! -L /etc/apt/apt.conf.d/20auto-upgrades ] && [ ! -d /etc/apt/apt.conf.d/20auto-upgrades ]; then tmp=$(mktemp /etc/apt/apt.conf.d/.20auto-upgrades.XXXXXX); trap "rm -f -- \"$tmp\"" 0; printf "%s\n%s\n" "$1" "$2" > "$tmp"; chmod 0644 "$tmp"; mv -f -T "$tmp" /etc/apt/apt.conf.d/20auto-upgrades; trap - 0; fi' sh 'APT::Periodic::Update-Package-Lists "0";' 'APT::Periodic::Unattended-Upgrade "0";'
+REMOTE_SETUP
+        )
+        remote_setup+="; sudo apt-get update && sudo apt-get install -y python3.12-dev g++ python3.12-venv && sudo mkdir -p ${remote_venv} && sudo chown \"\$(id -u):\$(id -g)\" ${remote_venv} && python3.12 -m venv ${remote_venv}/serve && ${remote_venv}/serve/bin/python -m pip install --no-cache-dir vllm"
         run gcloud compute ssh "${builder_args[@]}" --command="$remote_setup" "${billing_flags[@]}"
         run gcloud compute instances stop "${builder_args[@]}" "${billing_flags[@]}"
     fi

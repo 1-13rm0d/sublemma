@@ -43,6 +43,118 @@ echo created
                                 capture_output=True, text=True, check=True, timeout=5)
         self.assertIn("transformers>=4.51.3", shlex.split(result.stdout))
 
+    def test_bootstrap_disables_unattended_upgrades_before_update(self):
+        subprocess.run(["bash", "-n", SCRIPT], cwd=self.root, check=True, timeout=5)
+        result = subprocess.run([SCRIPT, "--bootstrap", "--dry-run"], cwd=self.root,
+                                capture_output=True, text=True, check=True, timeout=5)
+        # Replay the actual shell quoting, including multiline arguments and Bash %q.
+        # No external command is available, and sudo never invokes its arguments.
+        capture = r'''set -e
+sudo() {
+    if [[ $# == 2 && $1 == apt-get && $2 == update ]]; then
+        exit 0
+    fi
+    if [[ $1 != sh || $2 != -c ]]; then
+        exit 90
+    fi
+    printf '%s\0' "$@"
+}
+'''
+        replay = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e"],
+                                input=capture + result.stdout + "\nexit 91\n",
+                                cwd=self.root, env={"PATH": "/nonexistent"},
+                                capture_output=True, text=True, check=True, timeout=5)
+        args = replay.stdout.split("\0")
+        self.assertEqual(args[-1], "")
+        args.pop()
+        self.assertEqual(len(args), 6)
+        self.assertEqual(args[:2], ["sh", "-c"])
+        self.assertEqual(args[3:], ["_", 'APT::Periodic::Update-Package-Lists "0";',
+                                    'APT::Periodic::Unattended-Upgrade "0";'])
+        for arg in args:
+            self.assertNotIn(r'\"', arg)
+        snippet = args[2]
+        self.assertIn("if command -v systemctl >/dev/null 2>&1; then", snippet)
+        self.assertIn("[ -d /etc/apt/apt.conf.d ]", snippet)
+        self.assertIn("[ -w /etc/apt/apt.conf.d ]", snippet)
+        self.assertIn("[ ! -L /etc/apt/apt.conf.d/20auto-upgrades ]", snippet)
+        self.assertIn("[ ! -d /etc/apt/apt.conf.d/20auto-upgrades ]", snippet)
+        self.assertLess(snippet.index("systemctl stop"), snippet.index("systemctl disable"))
+        self.assertLess(snippet.index("systemctl disable"), snippet.index("systemctl mask"))
+        self.assertLess(snippet.index("systemctl mask"), snippet.index("mktemp"))
+        self.assertLess(snippet.index("mktemp"), snippet.index("chmod 0644"))
+        self.assertLess(snippet.index("chmod 0644"), snippet.index("mv -f"))
+
+        # A failed sudo must terminate replay before apt-get, even under set -e.
+        failed = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e"],
+                                input='sudo() { if [[ $1 == sh ]]; then return 73; fi; exit 92; }\n'
+                                      + result.stdout + "\nexit 93\n",
+                                cwd=self.root, env={"PATH": "/nonexistent"},
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(failed.returncode, 73)
+
+        apt_conf = self.root / "apt.conf.d"
+        apt_conf.mkdir()
+        config = apt_conf / "20auto-upgrades"
+        expected_config = ('APT::Periodic::Update-Package-Lists "0";\n'
+                           'APT::Periodic::Unattended-Upgrade "0";\n')
+        args[2] = snippet.replace("/etc/apt/apt.conf.d", shlex.quote(str(apt_conf)))
+        self.assertNotIn("/etc/apt/apt.conf.d", args[2])
+        stub_dir = self.root / "apt-stubs"
+        stub_dir.mkdir()
+        systemctl = stub_dir / "systemctl"
+        systemctl.write_text('#!/bin/sh\necho "$@" >> systemctl.log\nexit 1\n')
+        systemctl.chmod(0o700)
+        log = self.root / "systemctl.log"
+        expected_calls = []
+        for action in ("stop", "disable", "mask"):
+            units = ["apt-daily.timer", "apt-daily-upgrade.timer"]
+            if action != "disable":
+                units.extend(["apt-daily.service", "apt-daily-upgrade.service"])
+            units.append("unattended-upgrades.service")
+            expected_calls.extend(f"{action} {unit}" for unit in units)
+
+        def execute_guard():
+            log.write_text("")
+            subprocess.run(["/bin/sh", *args[1:]], cwd=self.root,
+                           env={"PATH": f"{stub_dir}:/usr/bin:/bin"},
+                           capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(log.read_text().splitlines(), expected_calls)
+            self.assertEqual(list(apt_conf.iterdir()), [config])
+
+        execute_guard()
+        self.assertEqual(config.read_text(), expected_config)
+        self.assertEqual(config.stat().st_mode & 0o777, 0o644)
+
+        # Replacement must be atomic rather than truncating the original inode.
+        config.write_text("old configuration\n")
+        config.chmod(0o600)
+        with config.open() as original:
+            execute_guard()
+            self.assertEqual(original.read(), "old configuration\n")
+        self.assertEqual(config.read_text(), expected_config)
+        self.assertEqual(config.stat().st_mode & 0o777, 0o644)
+
+        config.unlink()
+        target = self.root / "protected-config"
+        target.write_text("do not overwrite\n")
+        config.symlink_to(target)
+        execute_guard()
+        self.assertTrue(config.is_symlink())
+        self.assertEqual(config.readlink(), target)
+        self.assertEqual(target.read_text(), "do not overwrite\n")
+
+        target.unlink()
+        execute_guard()
+        self.assertTrue(config.is_symlink())
+        self.assertFalse(target.exists())
+
+        config.unlink()
+        config.mkdir()
+        execute_guard()
+        self.assertTrue(config.is_dir())
+        self.assertEqual(list(config.iterdir()), [])
+
     def test_dry_run_matches_live(self):
         for env in (dict(GCP_ZONE="us-central1-a"), dict(GCP_ZONE="us-central1-a", GCP_ZONES=""),
                     dict(GCP_ZONES=ZONES, GCP_ZONE="us-west1-a")):

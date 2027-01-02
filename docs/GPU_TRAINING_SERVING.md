@@ -4,6 +4,19 @@ Use **Standard (on-demand) GPU VMs only**. Never use Spot or preemptible
 instances. Reserve the GPU only after the CPU checks pass. Delete it promptly
 after exporting the results, including on failed runs.
 
+**GPU image prebake and bootstrap:** Both prebake paths (SSH and `--no-ssh`)
+and `--bootstrap` stop, disable, and mask Ubuntu's `apt-daily` and
+`apt-daily-upgrade` timers and `unattended-upgrades.service`, and stop and
+mask the associated `apt-daily` and `apt-daily-upgrade` services. Each unit is
+handled independently before `apt-get update`, so a missing unit does not
+prevent the others from being processed. All three paths also disable periodic
+APT updates and unattended upgrades when the APT configuration directory is
+writable and `20auto-upgrades` is neither a symlink nor a directory. This
+reduces the risk of mid-run NVIDIA userspace driver upgrades causing NVML
+driver/library version mismatches and `CUDA unknown error` in subsequently
+spawned `vllm` processes. Apply security and driver updates between runs,
+then reboot or rebuild the image before starting another GPU workload.
+
 ## Why continuous batching
 
 The comparison recorded in #138 used a mutex around `transformers.generate()`

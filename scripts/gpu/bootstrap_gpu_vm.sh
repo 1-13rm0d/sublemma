@@ -226,6 +226,33 @@ if [[ $mode == --provision ]]; then
 elif [[ $mode == --bootstrap ]]; then
     root=${VENV_ROOT:-"$HOME/.venvs"}
     [[ $root == /* ]] || die "VENV_ROOT must be absolute"
+    # Prevent unattended NVIDIA userspace upgrades from breaking NVML mid-run.
+    run sudo sh -c '
+set -e
+if command -v systemctl >/dev/null 2>&1; then
+    for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
+        systemctl disable "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+        systemctl mask "$unit" >/dev/null 2>&1 || true
+    done
+fi
+if [ -d /etc/apt/apt.conf.d ] && [ -w /etc/apt/apt.conf.d ] &&
+   [ ! -L /etc/apt/apt.conf.d/20auto-upgrades ] && [ ! -d /etc/apt/apt.conf.d/20auto-upgrades ]; then
+    tmp=$(mktemp /etc/apt/apt.conf.d/.20auto-upgrades.XXXXXX)
+    if ! printf "%s
+%s
+" "$1" "$2" > "$tmp" ||
+       ! chmod 0644 "$tmp" ||
+       ! mv -f -T "$tmp" /etc/apt/apt.conf.d/20auto-upgrades; then
+        rm -f -- "$tmp"
+        exit 1
+    fi
+fi
+' _ 'APT::Periodic::Update-Package-Lists "0";' 'APT::Periodic::Unattended-Upgrade "0";'
     run sudo apt-get update
     run sudo apt-get install -y python3.12-dev g++ python3.12-venv
     run python3.12 -m venv --system-site-packages "$root/train"

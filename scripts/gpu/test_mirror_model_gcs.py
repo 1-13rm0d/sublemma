@@ -278,6 +278,7 @@ fi
         script = (self.root / "startup.sh").read_text()
         self.assertRegex(script, r"(?m)^run_id=[0-9a-f]{32}$")
         self.assertNotIn('chmod -R a+rX "$venv_root"', script)
+        self.assert_apt_upgrade_guard(script, "apt-get -o DPkg::Lock::Timeout=300 update")
         for text in (r"venv_root=/opt/my\ env", "receipt_uri=gs://my-models-bucket/runs/prebake-20261231",
                      "export DEBIAN_FRONTEND=noninteractive", "apt-get -o DPkg::Lock::Timeout=300 update",
                      "apt-get -o DPkg::Lock::Timeout=300 install -y python3.12-dev g++ python3.12-venv",
@@ -286,6 +287,54 @@ fi
                      'gcloud storage cp "$receipt" "$receipt_uri/receipt.json"',
                      'gcloud storage cp "$log_file" "$receipt_uri/prebake.log"'):
             self.assertIn(text, script)
+
+    @staticmethod
+    def expected_systemctl_calls():
+        timers = ["apt-daily.timer", "apt-daily-upgrade.timer"]
+        services = ["apt-daily.service", "apt-daily-upgrade.service"]
+        return [f"{action} {unit}"
+                for action in ("stop", "disable", "mask")
+                for unit in (timers + ([] if action == "disable" else services)
+                             + ["unattended-upgrades.service"])]
+
+    def assert_apt_upgrade_guard(self, script, update):
+        before_update = script[:script.index(update)]
+        previous = before_update.index("if command -v systemctl >/dev/null 2>&1; then")
+        for action in ("stop", "disable", "mask"):
+            units = [call.split()[1] for call in self.expected_systemctl_calls()
+                     if call.startswith(action + " ")]
+            loop = f"for unit in {' '.join(units)}; do"
+            command = f'systemctl {action} "$unit" >/dev/null 2>&1 || true'
+            loop_start = before_update.index(loop, previous)
+            position = before_update.index(command)
+            self.assertLess(previous, loop_start)
+            self.assertLess(loop_start, position)
+            self.assertLess(position, before_update.index("done", loop_start))
+            previous = position
+        for text in ("[ -d /etc/apt/apt.conf.d ]", "[ -w /etc/apt/apt.conf.d ]",
+                     "[ ! -L /etc/apt/apt.conf.d/20auto-upgrades ]",
+                     "[ ! -d /etc/apt/apt.conf.d/20auto-upgrades ]",
+                     "mktemp /etc/apt/apt.conf.d/.20auto-upgrades.XXXXXX",
+                     'chmod 0644 "$tmp"',
+                     'mv -f -T "$tmp" /etc/apt/apt.conf.d/20auto-upgrades'):
+            position = before_update.index(text)
+            self.assertLess(previous, position)
+            previous = position
+        self.assertIn('APT::Periodic::Update-Package-Lists "0";', before_update)
+        self.assertIn('APT::Periodic::Unattended-Upgrade "0";', before_update)
+        self.assertNotIn("> /etc/apt/apt.conf.d/20auto-upgrades", script)
+
+    def test_ssh_remote_setup_disables_unattended_upgrades_before_update(self):
+        self.invoke(SUBLEMMA_MODELS_BUCKET="my-models-bucket")
+        commands = [arg.removeprefix("--command=") for call in self.calls
+                    if call[:2] == ["compute", "ssh"]
+                    for arg in call if arg.startswith("--command=")]
+        self.assertEqual(len(commands), 1)
+        remote_setup = commands[0]
+        self.assert_apt_upgrade_guard(remote_setup, "sudo apt-get update")
+        self.assertIn("sudo sh -c", remote_setup)
+        subprocess.run(["/bin/bash", "-n"], input=remote_setup, text=True,
+                       check=True, timeout=5)
 
     def test_no_ssh_startup_script_runtime(self):
         self.invoke("--no-ssh", SUBLEMMA_MODELS_BUCKET="my-models-bucket",
@@ -300,6 +349,11 @@ fi
                 root = work / "venvs"
                 startup = script.replace("/var/log/sublemma-prebake.log", str(work / "log"))
                 startup = startup.replace("/tmp/sublemma-prebake-receipt.json", str(work / "receipt"))
+                # Never modify the host's APT configuration, even when tests run as root.
+                apt_conf = work / "apt.conf.d"
+                apt_conf.mkdir()
+                startup = startup.replace("/etc/apt/apt.conf.d", shlex.quote(str(apt_conf)))
+                self.assertNotIn("/etc/apt/apt.conf.d", startup)
                 startup = startup.replace("venv_root=/opt/sublemma-venvs\n",
                                           f"venv_root={shlex.quote(str(root))}\n")
                 self.assertIn(f"venv_root={shlex.quote(str(root))}\n", startup)
@@ -309,6 +363,8 @@ fi
                     path.write_text("#!/bin/bash\n" + body + "\n")
                     path.chmod(0o700)
 
+                # Every operation fails independently; all subsequent units must still run.
+                stub("systemctl", 'echo "$@" >> systemctl.log\nexit 1')
                 for name in ("apt-get", "shutdown", "sync"):
                     stub(name, "exit 0")
                 stub("poweroff", "> powered-off")
@@ -326,6 +382,13 @@ chmod +x "$3/bin/python" """)
                 result = subprocess.run(["/bin/bash"], input=startup, cwd=work, text=True,
                                         env=dict(PATH=f"{work}:/usr/bin:/bin", MODE=mode), timeout=5)
                 self.assertEqual(result.returncode, 7 if mode == "install" else 0)
+                self.assertEqual((work / "systemctl.log").read_text().splitlines(),
+                                 self.expected_systemctl_calls())
+                self.assertEqual((apt_conf / "20auto-upgrades").read_text(),
+                                 'APT::Periodic::Update-Package-Lists "0";\n'
+                                 'APT::Periodic::Unattended-Upgrade "0";\n')
+                self.assertEqual((apt_conf / "20auto-upgrades").stat().st_mode & 0o777, 0o644)
+                self.assertEqual(list(apt_conf.iterdir()), [apt_conf / "20auto-upgrades"])
                 self.assertTrue((work / "powered-off").exists())
                 self.assertTrue((work / "prebake.log").is_file())
                 uploaded = work / "receipt.json"

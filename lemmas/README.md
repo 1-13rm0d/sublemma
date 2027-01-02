@@ -9,10 +9,17 @@ Import the whole library with `import Sublemma`, or choose one module.
   `flat_baseChange_isFiniteLength_tensor_iff`, `annihilator_baseChange` and
   `supportDim_le_of_flat_local` in `Sublemma.Algebra`. The finite-length result
   assumes a flat local map whose extended maximal ideal is the maximal ideal.
+- `import Sublemma.Algebra.OrthogonalDet` provides `orthogonal_det_scaled_ne_one`
+  in `Sublemma.Algebra.OrthogonalDet`: over any commutative ring `R` and finite
+  index type `n`, an orthogonal matrix (`Mᵀ * M = 1`) cannot satisfy `c * det M = 1`
+  whenever `c² ≠ 1`.
 - `import Sublemma.Algebra.QuadraticSOS` provides `mvPoly_quad_nonneg_of_ldlt`,
   `mvPoly_schur_split_univariate_quad` and `mvPoly_schur_nonneg_of_ldlt` in
   `Sublemma.Algebra.QuadraticSOS` for certifying weighted sums of squares
   and splitting off a univariate remainder by completing the square.
+- `import Sublemma.Analysis.FloorBounds` provides `floor_mul_rat_bounds` in
+  `Sublemma.Analysis.FloorBounds`, giving tight linear inequalities between `⌊x⌋`
+  and `⌊x * (p / q)⌋` for every positive rational `p / q` and real `x`.
 - `import Sublemma.Analysis.IntegerHorner` provides `floorDiv`, `ceilDiv`,
   `hornerLo`, `hornerHi`, `hornerLo_sound`, `hornerHi_sound`, `gridPoint`,
   and `guarded_test_eq_of_eval_eq` in `Sublemma.Analysis.IntegerHorner` for
@@ -84,9 +91,11 @@ The following modules export their names in `Sublemma.NumberTheory`.
 - `import Sublemma.NumberTheory.CoveringSystems` provides `divisor_of_mem`,
   `representative` and `lift_cover` for passing from representatives modulo
   a positive integer to residue classes modulo its divisors.
-- `import Sublemma.NumberTheory.Arithmetic` provides `pow_dvd_split` for prime
-  powers dividing consecutive factors and `ereal_lt_of_le_nat` for bounding
-  an extended natural in `EReal`.
+- `import Sublemma.NumberTheory.Arithmetic` provides `prime_pow_dvd_mul_of_coprime`
+  and `pow_dvd_split` for prime powers dividing coprime/consecutive products,
+  `not_isPrimePow_of_two_prime_dvd` and `not_isPrimePow_of_prime_dvd_not_sq_dvd`
+  for `¬ IsPrimePow` obstructions, and `ereal_lt_of_le_nat` for bounding an
+  extended natural in `EReal`.
 - `import Sublemma.NumberTheory.OddPerfectSignedRepunit` provides `repunit5`,
   `altRepunit5`, and `oddPerfect_exp9_signed_repunit_three_primeFactors` for the
   elementary signed `ℓ = 5` branch of exponent-nine odd perfect numbers.

@@ -13,6 +13,9 @@ Import the whole library with `import Sublemma`, or choose one module.
   in `Sublemma.Algebra.OrthogonalDet`: over any commutative ring `R` and finite
   index type `n`, an orthogonal matrix (`Mᵀ * M = 1`) cannot satisfy `c * det M = 1`
   whenever `c² ≠ 1`.
+- `import Sublemma.Algebra.PermCenter` provides `perm_eq_one_of_comm_swap` and
+  `perm_eq_one_of_comm_all` in `Sublemma.Algebra.PermCenter`: the center of
+  `Equiv.Perm α` is trivial for any type `α` with at least three distinct elements.
 - `import Sublemma.Algebra.QuadraticSOS` provides `mvPoly_quad_nonneg_of_ldlt`,
   `mvPoly_schur_split_univariate_quad` and `mvPoly_schur_nonneg_of_ldlt` in
   `Sublemma.Algebra.QuadraticSOS` for certifying weighted sums of squares
@@ -32,6 +35,11 @@ Import the whole library with `import Sublemma`, or choose one module.
 - `import Sublemma.Analysis.LogBounds` provides `checkLogUB` and
   `log_nat_le_scaled` in `Sublemma.Analysis.LogBounds`. For positive `S`,
   a successful integer check proves `S * Real.log m ≤ c`.
+- `import Sublemma.Analysis.PoissonKernel` provides `poissonKernel`,
+  `poissonKernel_eq_div`, `poissonKernel_nonneg`, `poissonKernel_circle_eq_zero`,
+  `poissonKernel_le_harnack`, `poissonKernel_le_two_div`, and
+  `poissonKernel_ge_harnack` in `Sublemma.Analysis.PoissonKernel` for closed-form
+  and sharp two-sided Harnack bounds on the complex unit disk.
 - `import Sublemma.Combinatorics.BooleanSensitivity` provides `flip`, `flipBlock`,
   `weight`, `localSens`, `sens`, `valSens`, `localBlockSens`, `blockSens`,
   `localFbs`, `localFC`, `FC`, `localCert`, together with
@@ -60,6 +68,11 @@ Import the whole library with `import Sublemma`, or choose one module.
   `simpleGraph_colourByPeeling` in `Sublemma.Combinatorics`. To colour a finite
   set with `k > 0` colours, it suffices to colour its nonempty subsets of
   minimum internal degree at least `k`.
+- `import Sublemma.Combinatorics.ScherkKemperman` provides
+  `card_mul_ge_of_unique_one` and `card_mul_ge_of_unique_rep` in
+  `Sublemma.Combinatorics.ScherkKemperman`: for finite subsets `A, B` of any group
+  `G`, if some element has a unique representation in `A * B`, then
+  `|A| + |B| ≤ |A * B| + 1`.
 - `import Sublemma.Combinatorics.CutSubmodularity` provides `CapGraph`,
   `cut_submodular_posimodular`, `minCut_uncross_of_disjoint`,
   `minCut_uncross_components`, `contraction_exact` and `gomory_hu_witness_transfer`
@@ -82,6 +95,9 @@ Import the whole library with `import Sublemma`, or choose one module.
   `mem_core_active`, `active_bounds`, `mem_core_bounds`, and
   `mem_filter_window_bounds` in `Sublemma.Data.SparseGridWindow` for pure
   `Init`/`Nat`/`List` sliding-window sparse-grid index bounds.
+- `import Sublemma.NumberTheory.IntervalSemigroup` provides `mem_mul_interval`
+  and `mem_of_ge_frobenius` in `Sublemma.NumberTheory.IntervalSemigroup` for
+  interval-generated additive submonoids of `ℕ` and their Frobenius thresholds.
 
 The following modules export their names in `Sublemma.NumberTheory`.
 
